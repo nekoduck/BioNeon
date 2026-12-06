@@ -1,8 +1,8 @@
-//! 18 个预设基因（细菌 / 真菌 / 病毒各 6 个）与三种底盘的硬编码数值表，以及菌株组装。
+//! 18 个预设基因（细菌 / 真菌 / 病毒各 6 个）与三种底盘的静态参数表（方案规定的数据），以及菌株组装。
 //!
 //! 基因数值直接对应 `StrainSpec` 的同名字段，组装 = 底盘数值 + 所选基因数值逐项相加。
-//! 造土、压制本土菌这两种能力在 `StrainSpec` 里没有数值字段，用基因标签表示，
-//! 引擎通过菌株的 `preset_genes` 回查。
+//! 造土、压制本土菌这两种能力在 `StrainSpec` 里没有数值字段（契约照方案不改），
+//! 数值记在基因表里，引擎通过菌株的 `preset_genes` 回查。
 
 use contracts::{StrainCategory, StrainSpec};
 
@@ -75,10 +75,10 @@ pub struct GeneNode {
     pub temp_min: f64,
     pub temp_max: f64,
     pub mutation_risk: f64,
-    /// 能力标签：造土。
-    pub builds_soil: bool,
-    /// 能力标签：压制本土菌群。
-    pub suppresses_native: bool,
+    /// 造土速率：满载菌量时每年增加的土壤肥力。`StrainSpec` 没有这个字段，按 `preset_genes` 回查。
+    pub soil_build_rate: f64,
+    /// 本土菌群压制率：满载菌量时每年清除的本土生物量比例。同上，按 `preset_genes` 回查。
+    pub native_suppress_rate: f64,
 }
 
 /// 全零的基因模板，各基因只写自己非零的字段。
@@ -97,8 +97,8 @@ const BLANK: GeneNode = GeneNode {
     temp_min: 0.0,
     temp_max: 0.0,
     mutation_risk: 0.0,
-    builds_soil: false,
-    suppresses_native: false,
+    soil_build_rate: 0.0,
+    native_suppress_rate: 0.0,
 };
 
 /// 18 个预设基因：每类 6 个，按类别顺序排列。
@@ -173,7 +173,7 @@ pub static GENES: [GeneNode; 18] = [
         category: StrainCategory::Fungi,
         effect_zh: "分解岩石，提高土壤肥力",
         atp_cost: 2.5,
-        builds_soil: true,
+        soil_build_rate: 8.0,
         ..BLANK
     },
     GeneNode {
@@ -223,7 +223,7 @@ pub static GENES: [GeneNode; 18] = [
         category: StrainCategory::Fungi,
         effect_zh: "压制本土菌群；自身不怕被本土菌挤占",
         atp_cost: 2.5,
-        suppresses_native: true,
+        native_suppress_rate: 0.6,
         ..BLANK
     },
     // ───────────── 病毒 ─────────────
@@ -234,7 +234,7 @@ pub static GENES: [GeneNode; 18] = [
         category: StrainCategory::Virus,
         effect_zh: "裂解本土菌，压制本土菌群",
         atp_cost: 2.0,
-        suppresses_native: true,
+        native_suppress_rate: 0.6,
         ..BLANK
     },
     GeneNode {
@@ -362,20 +362,20 @@ pub fn assemble_strain(
     Ok(strain)
 }
 
-/// 菌株是否带造土基因。
-pub fn builds_soil(strain: &StrainSpec) -> bool {
-    has_tag(strain, |gene| gene.builds_soil)
+/// 菌株的造土速率：所带预设基因之和。
+pub fn soil_build_rate(strain: &StrainSpec) -> f64 {
+    sum_over_genes(strain, |gene| gene.soil_build_rate)
 }
 
-/// 菌株是否带压制本土菌群的基因。
-pub fn suppresses_native(strain: &StrainSpec) -> bool {
-    has_tag(strain, |gene| gene.suppresses_native)
+/// 菌株的本土菌群压制率：所带预设基因之和。
+pub fn native_suppress_rate(strain: &StrainSpec) -> f64 {
+    sum_over_genes(strain, |gene| gene.native_suppress_rate)
 }
 
-fn has_tag(strain: &StrainSpec, tag: impl Fn(&GeneNode) -> bool) -> bool {
+fn sum_over_genes(strain: &StrainSpec, value: impl Fn(&GeneNode) -> f64) -> f64 {
     strain
         .preset_genes
         .iter()
         .filter_map(|id| gene_by_id(id))
-        .any(tag)
+        .fold(0.0, |total, gene| total + value(gene))
 }

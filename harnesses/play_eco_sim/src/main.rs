@@ -9,7 +9,7 @@ use contracts::{
     HABITABILITY_WIN_THRESHOLD, IEcoSimEngine, MVP_TOTAL_TURNS, PayloadTier, PlanetDelta,
     PlanetSnapshot, StrainCategory, StrainModifiers, StrainPatch, StrainSpec, WorldEvent,
 };
-use eco_sim::{EcoSimEngine, genes, script};
+use eco_sim::{EcoSimEngine, atmosphere, ecology, genes, planet};
 
 const DEFAULT_SEED: u64 = 42;
 const MAX_LAUNCHES_PER_COMMAND: u32 = 20;
@@ -59,7 +59,8 @@ struct Design {
     launched: bool,
     /// 已发射、还没经过一次结算。
     awaiting_landing: bool,
-    patched: bool,
+    /// 打过的补丁名。
+    patches: Vec<String>,
 }
 
 /// 一年结算后的记录；第 0 条是开局。
@@ -203,13 +204,13 @@ impl Session {
             println!(
                 "  ATP 能耗 {:.1} / 预算 {:.0}：收支平衡，可存活",
                 spec.atp_cost,
-                script::ATP_BUDGET
+                ecology::ATP_BUDGET
             );
         } else {
             println!(
                 "  ATP 能耗 {:.1} / 预算 {:.0}：超支 {:.0}%，落地后会在 1~2 年内饿死（仍可发射）",
                 spec.atp_cost,
-                script::ATP_BUDGET,
+                ecology::ATP_BUDGET,
                 overload * 100.0
             );
         }
@@ -218,7 +219,7 @@ impl Session {
             stock: 0.0,
             launched: false,
             awaiting_landing: false,
-            patched: false,
+            patches: Vec::new(),
         });
     }
 
@@ -263,25 +264,40 @@ impl Session {
 
     fn queue_patch(&mut self, args: &[&str]) {
         let Some(index) = self.design_index(args.first()) else {
-            println!("用法：x <设计#>，例：x 1");
+            println!("用法：x <设计#> [字段=增量...]，例：x 1 tmin=-20 atp=1.5");
             return;
         };
-        let design = &mut self.designs[index];
-        if design.stock <= 0.0 {
+        if self.designs[index].stock <= 0.0 {
             println!(
                 "设计 #{} 目前不在轨：补丁只能打给已着陆且存活的菌株（先发射并推进一年）",
                 index + 1
             );
             return;
         }
-        self.queued_patches.push(demo_patch(&design.spec.id));
-        design.patched = true;
+        let target = self.designs[index].spec.id.clone();
+        let patch = if args.len() == 1 {
+            demo_patch(&target)
+        } else {
+            match custom_patch(&target, &args[1..]) {
+                Ok(patch) => patch,
+                Err(reason) => {
+                    println!("{reason}");
+                    return;
+                }
+            }
+        };
+        let design = &mut self.designs[index];
         println!(
-            "已排队补丁「{DEMO_PATCH_NAME}」→ 设计 #{}（{}）：耐温下限再降 15°C，ATP +1.0，增殖率 -0.05；\
-             下一年结算时经 step_turn(external_patches) 生效",
+            "已排队补丁「{}」→ 设计 #{}（{}）：{}；下一年结算时经 step_turn(external_patches) 生效",
+            patch.trait_name_zh,
             index + 1,
-            design.spec.name
+            design.spec.name,
+            modifiers_zh(&patch.modifiers)
         );
+        design.patches.push(patch.trait_name_zh.clone());
+        // 体验台自己的副本同步修正，状态面板才能显示补丁后的数值（引擎里的菌株在结算时才改）。
+        mirror_patch(&mut design.spec, &patch.modifiers);
+        self.queued_patches.push(patch);
     }
 
     fn advance(&mut self, years: u32) {
@@ -397,7 +413,7 @@ impl Session {
             Some(year) => println!(
                 "  结局：改造成功。第 {year} 年越过胜利线 {HABITABILITY_WIN_THRESHOLD:.0}，最终宜居指数 {last:.0}。"
             ),
-            None if self.planet.temp_c <= script::ICEBALL_TEMP_C => println!(
+            None if self.planet.temp_c <= atmosphere::ICEBALL_TEMP_C => println!(
                 "  结局：冰球。地表均温 {:.1}°C，最终宜居指数 {last:.0}\
                  （最高到过 {best:.0}，胜利线 {HABITABILITY_WIN_THRESHOLD:.0}）。",
                 self.planet.temp_c
@@ -431,17 +447,18 @@ impl Session {
             planet.temp_c, planet.o2_pct, planet.ch4_pct, planet.native_biomass
         );
         println!(
-            "  宜居指数 {:.0} / 100（胜利线 {HABITABILITY_WIN_THRESHOLD:.0}）= 已达标项的得分之和：",
+            "  宜居指数 {:.1} / 100（胜利线 {HABITABILITY_WIN_THRESHOLD:.0}）= 五项得分之和（区间内满分，区间外按距离扣分）：",
             planet.habitability
         );
-        for item in script::habitability_checklist(planet) {
+        for item in planet::habitability_checklist(planet) {
             println!(
-                "    [{}] {} {} 当前 {:>6.1}   +{:.0}",
+                "    [{}] {} {} 当前 {:>6.1}   {:>4.1} / {:.0}",
                 if item.met { "x" } else { " " },
                 item.name_zh,
                 pad_right(item.target_zh, 8),
                 item.value,
-                item.score
+                item.score(),
+                item.weight
             );
         }
         if self.designs.is_empty() {
@@ -465,11 +482,11 @@ impl Session {
                 design.spec.name,
                 abilities_zh(&design.spec),
                 design.spec.atp_cost,
-                script::ATP_BUDGET,
-                if design.patched {
-                    format!(" | 补丁：{DEMO_PATCH_NAME}")
-                } else {
+                ecology::ATP_BUDGET,
+                if design.patches.is_empty() {
                     String::new()
+                } else {
+                    format!(" | 补丁：{}", design.patches.join("、"))
                 }
             );
         }
@@ -480,7 +497,7 @@ impl Session {
         let mut frozen = false;
         for record in &self.history {
             let planet = &record.planet;
-            let is_iceball = planet.temp_c <= script::ICEBALL_TEMP_C;
+            let is_iceball = planet.temp_c <= atmosphere::ICEBALL_TEMP_C;
             let note = if record.year == 0 {
                 "  ← 开局"
             } else if self.won_at == Some(record.year) {
@@ -585,11 +602,13 @@ fn abilities_zh(spec: &StrainSpec) -> String {
     if spec.toxin_clear_rate > 0.0 {
         abilities.push(format!("降毒 {:.1}", spec.toxin_clear_rate));
     }
-    if genes::builds_soil(spec) {
-        abilities.push("造土".to_owned());
+    let soil = genes::soil_build_rate(spec);
+    if soil > 0.0 {
+        abilities.push(format!("造土 {soil:.1}"));
     }
-    if genes::suppresses_native(spec) {
-        abilities.push("压制本土菌".to_owned());
+    let suppress = genes::native_suppress_rate(spec);
+    if suppress > 0.0 {
+        abilities.push(format!("压制本土菌 {suppress:.1}"));
     }
     if abilities.is_empty() {
         "无（只影响自身存活）".to_owned()
@@ -598,8 +617,7 @@ fn abilities_zh(spec: &StrainSpec) -> String {
     }
 }
 
-/// 硬编码的演示补丁，用来走通 `step_turn(external_patches)` 这条通路。
-/// 阶段二起，补丁由 `bio_ai` 生成。
+/// 默认的演示补丁：`x <设计#>` 不带字段时使用。阶段二起，补丁由 `bio_ai` 生成。
 fn demo_patch(target_strain_id: &str) -> StrainPatch {
     StrainPatch {
         target_strain_id: target_strain_id.to_owned(),
@@ -618,6 +636,86 @@ fn demo_patch(target_strain_id: &str) -> StrainPatch {
     }
 }
 
+/// 解析 `字段=增量` 列表，生成玩家手写的补丁。
+fn custom_patch(target_strain_id: &str, fields: &[&str]) -> Result<StrainPatch, String> {
+    let mut modifiers = StrainModifiers::default();
+    for field in fields {
+        let Some((name, value)) = field.split_once('=') else {
+            return Err(format!("补丁字段格式是 字段=增量：{field}"));
+        };
+        let value: f64 = value
+            .parse()
+            .map_err(|_| format!("增量要是数字：{field}"))?;
+        let slot = match name {
+            "atp" => &mut modifiers.atp_cost,
+            "growth" => &mut modifiers.growth_rate,
+            "o2" => &mut modifiers.o2_delta,
+            "ch4" => &mut modifiers.ch4_delta,
+            "toxin" => &mut modifiers.toxin_clear_rate,
+            "rad" => &mut modifiers.radiation_resist,
+            "tmin" => &mut modifiers.temp_min,
+            "tmax" => &mut modifiers.temp_max,
+            "mut" => &mut modifiers.mutation_risk,
+            other => {
+                return Err(format!(
+                    "未知字段：{other}（可用 atp growth o2 ch4 toxin rad tmin tmax mut）"
+                ));
+            }
+        };
+        *slot += value;
+    }
+    let summary = modifiers_zh(&modifiers);
+    Ok(StrainPatch {
+        target_strain_id: target_strain_id.to_owned(),
+        trait_name_zh: "手工补丁".to_owned(),
+        mechanism_zh: summary.clone(),
+        hidden_side_effect_zh: String::new(),
+        fact_en: format!(
+            "received a hand-written patch ({fields})",
+            fields = fields.join(" ")
+        ),
+        modifiers,
+    })
+}
+
+/// 补丁属性修正的中文摘要。
+fn modifiers_zh(modifiers: &StrainModifiers) -> String {
+    let entries = [
+        ("ATP", modifiers.atp_cost),
+        ("增殖率", modifiers.growth_rate),
+        ("产氧", modifiers.o2_delta),
+        ("产甲烷", modifiers.ch4_delta),
+        ("降毒", modifiers.toxin_clear_rate),
+        ("抗辐射", modifiers.radiation_resist),
+        ("耐温下限", modifiers.temp_min),
+        ("耐温上限", modifiers.temp_max),
+        ("变异风险", modifiers.mutation_risk),
+    ];
+    let parts: Vec<String> = entries
+        .iter()
+        .filter(|(_, value)| *value != 0.0)
+        .map(|(name, value)| format!("{name} {value:+}"))
+        .collect();
+    if parts.is_empty() {
+        "无属性修正".to_owned()
+    } else {
+        parts.join("，")
+    }
+}
+
+/// 把补丁修正同步到体验台的菌株副本（钳制规则与引擎一致）。
+fn mirror_patch(spec: &mut StrainSpec, modifiers: &StrainModifiers) {
+    spec.atp_cost = (spec.atp_cost + modifiers.atp_cost).max(0.0);
+    spec.growth_rate = (spec.growth_rate + modifiers.growth_rate).max(0.0);
+    spec.o2_delta += modifiers.o2_delta;
+    spec.ch4_delta += modifiers.ch4_delta;
+    spec.toxin_clear_rate = (spec.toxin_clear_rate + modifiers.toxin_clear_rate).max(0.0);
+    spec.radiation_resist = (spec.radiation_resist + modifiers.radiation_resist).clamp(0.0, 100.0);
+    spec.temp_min += modifiers.temp_min;
+    spec.temp_max = (spec.temp_max + modifiers.temp_max).max(spec.temp_min);
+    spec.mutation_risk = (spec.mutation_risk + modifiers.mutation_risk).clamp(0.0, 1.0);
+}
+
 fn print_help() {
     println!("命令：");
     println!("  g                       查看 18 个预设基因");
@@ -625,7 +723,10 @@ fn print_help() {
     println!(
         "  l <设计#> [p|a] [次数]   发射。p 探针：菌量 5，20% 坠毁；a 方舟：菌量 20。默认方舟 1 次，例：l 1 a 3"
     );
-    println!("  x <设计#>               给在轨菌株排队一个硬编码外部补丁「{DEMO_PATCH_NAME}」");
+    println!(
+        "  x <设计#> [字段=增量...]  给在轨菌株排队一个外部补丁（替代阶段二 bio_ai 的输出）。\
+         字段：atp growth o2 ch4 toxin rad tmin tmax mut，例：x 1 tmin=-20 atp=1.5；不带字段则用演示补丁「{DEMO_PATCH_NAME}」"
+    );
     println!("  回车 / t <年数>         推进 1 年 / 连续推进");
     println!("  s / h / c               状态面板 / 逐年数据表 / ASCII 曲线");
     println!(
@@ -636,16 +737,26 @@ fn print_help() {
     println!("  ? / q                   帮助 / 退出");
     println!("规则：");
     println!(
-        "  · 产甲烷多于产氧 → 每年升温一档；产氧多于产甲烷 → 氧气烧甲烷，每年降温一档；相等 → 温度不动。"
+        "  · 温度 = 基准温度 + k1·ln(1+甲烷) + k2·CO2 - 冰盖反照率。甲烷越多越暖；冰盖随降温扩张，放大降温。"
     );
     println!(
-        "  · 有菌在产氧 / 降毒 / 造土 / 压制本土菌 → 对应指标每年前进一档。辐射随氧气（臭氧层）下降。"
+        "  · 氧气会烧掉甲烷（CH4 + 2O2 → CO2 + 2H2O）。没有产甲烷菌补充时，产氧 = 温室崩塌 = 冰球。"
+    );
+    println!("  · 氧气形成臭氧层，地表辐射随氧气升高而下降。本土菌群是厌氧菌，氧气越多越难存活。");
+    println!(
+        "  · 菌群增殖 = 增殖率 × 温度适应度 × 辐射适应度 × (1 - ATP 过载) × (1 - 菌量/100) - 本土菌竞争 - 环境胁迫。"
     );
     println!(
-        "  · 菌株 ATP 超预算会饿死；均温低于耐温下限会冻死；本土菌群 > 6 时普通真菌无法立足。"
+        "  · ATP 能耗超过预算 {:.0} 会入不敷出：一年经历 {} 代，每代只剩 预算/能耗 的比例。",
+        ecology::ATP_BUDGET,
+        ecology::GENERATIONS_PER_YEAR
     );
     println!(
-        "  · 宜居指数 = 已达标项得分之和：温度 35 + 氧气 35 + 毒素 10 + 辐射 10 + 土壤 10，≥ 80 胜利。"
+        "  · 真菌抢不过本土菌：本土菌群高于 {:.1} 时，不带抗生素的真菌净减少。病毒靠宿主（本土菌 + 己方细菌、真菌）增殖。",
+        ecology::fungi_foothold_natives()
+    );
+    println!(
+        "  · 宜居指数 = 温度 30 + 氧气 30 + 毒素 15 + 辐射 10 + 土壤 15，区间外按距离扣分，≥ 80 胜利。"
     );
 }
 
@@ -667,7 +778,7 @@ fn print_genes() {
     }
     println!(
         "所有底盘：抗辐射 80，耐温 -60~45°C。单株 ATP 预算 {:.0}（底盘 + 所选基因之和不能超过）。",
-        script::ATP_BUDGET
+        ecology::ATP_BUDGET
     );
 }
 

@@ -1,10 +1,13 @@
-//! `IEcoSimEngine` 的硬编码实现。
+//! `IEcoSimEngine` 的实现：纯确定性的行星生态与物理仿真。
 //!
-//! 每年的结算是一套写死的规则，没有公式推演：
-//! 1. 菌群：逐个判定是否受到致命威胁（饿 / 冻 / 热 / 辐射 / 被本土菌挤占）。
-//!    受威胁就按固定比例衰减；否则按增殖率增长，并贡献自己的能力；
-//! 2. 阶梯：根据健康菌群的能力，五条阶梯各走（或不走）一格；
-//! 3. 星球数值直接从阶梯上读出，宜居指数 = 已达标项的得分之和。
+//! 每年按固定顺序结算（Simulation-before-Evaluation 里的 Code 一侧）：
+//! 1. 外部补丁（来自 bio_ai 的突变 / 魔改）改写菌株参数；
+//! 2. 按回合初的环境计算各菌株的适应度与代谢活性；
+//! 3. 大气：菌群产气 → 大氧化反应 → 温室温度 → 冰盖反照率 → 臭氧屏蔽；
+//! 4. 地表：降毒、造土；
+//! 5. 本土菌群：逻辑斯蒂回归、氧气毒害、外来菌压制；
+//! 6. 菌群：逻辑斯蒂增殖、本土菌竞争、环境胁迫、ATP 饥饿；
+//! 7. 宜居指数与事实事件。
 
 use contracts::{
     HABITABILITY_WIN_THRESHOLD, IEcoSimEngine, PayloadTier, PlanetDelta, PlanetSnapshot,
@@ -12,214 +15,59 @@ use contracts::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::genes;
-use crate::rng::SimRng;
-use crate::script::{
-    ARK_BIOMASS, ATP_BUDGET, BIOMASS_CAP, DIE_OFF_SURVIVAL, EXTINCT_BELOW, FUNGI_NATIVE_LIMIT,
-    GREENHOUSE_LADDER, GREENHOUSE_START, ICEBALL_TEMP_C, NATIVE_LADDER, OXYGEN_LADDER,
-    PROBE_BIOMASS, PROBE_CRASH_CHANCE, RADIATION_BY_OXYGEN, SOIL_LADDER, STARVATION_SURVIVAL,
-    TOXIN_LADDER, habitability, habitability_checklist,
+use crate::atmosphere::{Atmosphere, AtmosphereReport, ICEBALL_TEMP_C, MetabolicFlux};
+use crate::ecology::{
+    self, ATP_BUDGET, BIOMASS_CAP, EXTINCT_BELOW, Fitness, LimitingFactor, fungi_foothold_natives,
 };
+use crate::genes;
+use crate::launch::{self, Landing};
+use crate::planet::{habitability, habitability_checklist};
+use crate::rng::SimRng;
+
+/// 降毒系数 → 满载菌量时每年降低的毒素（毒素浓度越低降得越慢）。
+pub const TOXIN_YIELD: f64 = 1.3;
+/// 降毒的半饱和浓度。
+pub const TOXIN_HALF_SATURATION: f64 = 20.0;
+/// 造土系数 → 满载菌量时每年增加的土壤肥力（越接近 100 越慢）。
+pub const SOIL_YIELD: f64 = 1.0;
+/// 土壤肥力上限。
+pub const SOIL_MAX: f64 = 100.0;
+/// 菌量一年下降超过该比例才报事件。
+const DECLINE_EVENT_RATIO: f64 = 0.05;
 
 /// 阶段一仿真引擎。全部状态可序列化，随存档保存。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EcoSimEngine {
     planet: PlanetSnapshot,
+    atmosphere: Atmosphere,
     /// 在轨菌群；灭绝的保留在表里，`biomass` 为 0。
     colonies: Vec<StrainSpec>,
+    /// 本年度由方舟送达、受营养基质保护的菌株 ID。
+    sheltered: Vec<String>,
     rng: SimRng,
-    /// 五条阶梯当前所在的格。
-    greenhouse: usize,
-    oxygen: usize,
-    toxin: usize,
-    soil: usize,
-    native: usize,
-    /// 温室阶梯上一年的走向，用来只在走向变化时报事件。
-    trend: GreenhouseTrend,
     /// 投放时产生、等下一次结算一并上报的事件。
     pending_events: Vec<WorldEvent>,
 }
 
-/// 温室阶梯当年的走向。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-enum GreenhouseTrend {
-    /// 没有菌群在产甲烷或产氧。
-    Idle,
-    /// 产甲烷多于产氧：上一格。
-    Warming,
-    /// 产氧多于产甲烷：下一格。
-    Cooling,
-    /// 产甲烷与产氧相等：不动。
-    Balanced,
-}
-
-impl GreenhouseTrend {
-    /// `(英文事实, 中文展示)`。
-    const fn describe(self) -> (&'static str, &'static str) {
-        match self {
-            Self::Idle => (
-                "No active strain is changing methane; temperature holds.",
-                "没有健康菌群在改变甲烷：温度停在当前水平",
-            ),
-            Self::Warming => (
-                "Methane is accumulating: the greenhouse effect strengthens and the planet warms.",
-                "甲烷净增加：温室效应增强，星球升温",
-            ),
-            Self::Cooling => (
-                "Oxygen burns more methane than the strains replenish: the greenhouse effect weakens and the planet cools.",
-                "甲烷净减少：氧气烧掉的甲烷多于菌群补充的量，温室效应减弱，星球降温",
-            ),
-            Self::Balanced => (
-                "Methane budget balanced: production offsets oxidation and temperature holds.",
-                "甲烷收支打平：产甲烷刚好补上被氧气烧掉的量，温度不再变化",
-            ),
-        }
-    }
-}
-
-/// 菌群当年面临的致命威胁，按优先级从高到低判定。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Threat {
-    Starvation,
-    Cold,
-    Heat,
-    Radiation,
-    NativeCrowding,
-}
-
-impl Threat {
-    /// 按回合初的环境判定菌群受到的威胁；`None` 表示健康。
-    fn to(colony: &StrainSpec, env: &PlanetSnapshot) -> Option<Self> {
-        if colony.atp_cost > ATP_BUDGET {
-            Some(Self::Starvation)
-        } else if env.temp_c < colony.temp_min {
-            Some(Self::Cold)
-        } else if env.temp_c > colony.temp_max {
-            Some(Self::Heat)
-        } else if env.radiation_idx > colony.radiation_resist {
-            Some(Self::Radiation)
-        } else if colony.category == StrainCategory::Fungi
-            && env.native_biomass > FUNGI_NATIVE_LIMIT
-            && !genes::suppresses_native(colony)
-        {
-            Some(Self::NativeCrowding)
-        } else {
-            None
-        }
-    }
-
-    /// 受威胁时每年的存活比例。
-    const fn survival(self) -> f64 {
-        match self {
-            Self::Starvation => STARVATION_SURVIVAL,
-            _ => DIE_OFF_SURVIVAL,
-        }
-    }
-
-    /// 死因说明：`(英文事实, 中文展示)`。
-    fn cause(self, colony: &StrainSpec, env: &PlanetSnapshot) -> (String, String) {
-        match self {
-            Self::Starvation => (
-                format!(
-                    "starved by ATP overload (cost {:.1} > budget {ATP_BUDGET:.0})",
-                    colony.atp_cost
-                ),
-                format!(
-                    "ATP 代谢过载，入不敷出饿死（能耗 {:.1} > 预算 {ATP_BUDGET:.0}）",
-                    colony.atp_cost
-                ),
-            ),
-            Self::Cold => (
-                format!(
-                    "frozen (mean temperature {:.1} C is below its minimum {:.1} C)",
-                    env.temp_c, colony.temp_min
-                ),
-                format!(
-                    "低温冻死（均温 {:.1}°C 低于耐受下限 {:.1}°C）",
-                    env.temp_c, colony.temp_min
-                ),
-            ),
-            Self::Heat => (
-                format!(
-                    "overheated (mean temperature {:.1} C is above its maximum {:.1} C)",
-                    env.temp_c, colony.temp_max
-                ),
-                format!(
-                    "高温热死（均温 {:.1}°C 高于耐受上限 {:.1}°C）",
-                    env.temp_c, colony.temp_max
-                ),
-            ),
-            Self::Radiation => (
-                format!(
-                    "killed by radiation (radiation {:.0} exceeds its resistance {:.0})",
-                    env.radiation_idx, colony.radiation_resist
-                ),
-                format!(
-                    "辐射致死（辐射 {:.0} 高于抗性 {:.0}）",
-                    env.radiation_idx, colony.radiation_resist
-                ),
-            ),
-            Self::NativeCrowding => (
-                format!(
-                    "crowded out by native microbes (native biomass {:.0} > {FUNGI_NATIVE_LIMIT:.0})",
-                    env.native_biomass
-                ),
-                format!(
-                    "被本土菌群挤占，真菌无法立足（本土生物量 {:.0} > {FUNGI_NATIVE_LIMIT:.0}）",
-                    env.native_biomass
-                ),
-            ),
-        }
-    }
-}
-
-/// 健康菌群当年贡献的能力合计。
-#[derive(Debug, Default)]
-struct Activity {
-    /// 产甲烷系数合计。
-    methane: f64,
-    /// 产氧系数合计。
-    oxygen: f64,
-    detox: bool,
-    soil: bool,
-    suppress_native: bool,
+/// 一个菌株当年的适应度与活性。
+struct ColonyState {
+    fitness: Fitness,
+    activity: f64,
 }
 
 impl EcoSimEngine {
     /// 以给定种子创建一颗开局状态的 Rust-1。
     pub fn new(seed: u64) -> Self {
-        let mut engine = Self {
-            planet: PlanetSnapshot::default(),
-            colonies: Vec::new(),
-            rng: SimRng::new(seed),
-            greenhouse: GREENHOUSE_START,
-            oxygen: 0,
-            toxin: 0,
-            soil: 0,
-            native: 0,
-            trend: GreenhouseTrend::Idle,
-            pending_events: Vec::new(),
-        };
-        engine.write_planet(1);
-        engine
-    }
-
-    /// 把五条阶梯当前格上的数值写进星球快照。
-    fn write_planet(&mut self, turn: u32) {
-        let (ch4_pct, temp_c) = GREENHOUSE_LADDER[self.greenhouse];
-        let mut planet = PlanetSnapshot {
-            turn,
-            temp_c,
-            o2_pct: OXYGEN_LADDER[self.oxygen],
-            ch4_pct,
-            toxin_idx: TOXIN_LADDER[self.toxin],
-            radiation_idx: RADIATION_BY_OXYGEN[self.oxygen],
-            soil_fertility: SOIL_LADDER[self.soil],
-            native_biomass: NATIVE_LADDER[self.native],
-            habitability: 0.0,
-        };
+        let mut planet = PlanetSnapshot::default();
         planet.habitability = habitability(&planet);
-        self.planet = planet;
+        Self {
+            atmosphere: Atmosphere::for_planet(&planet),
+            planet,
+            colonies: Vec::new(),
+            sheltered: Vec::new(),
+            rng: SimRng::new(seed),
+            pending_events: Vec::new(),
+        }
     }
 
     /// 把补丁的属性修正加到目标菌株上。
@@ -251,7 +99,7 @@ impl EcoSimEngine {
         colony.radiation_resist =
             (colony.radiation_resist + modifiers.radiation_resist).clamp(0.0, 100.0);
         colony.temp_min += modifiers.temp_min;
-        colony.temp_max += modifiers.temp_max;
+        colony.temp_max = (colony.temp_max + modifiers.temp_max).max(colony.temp_min);
         colony.mutation_risk = (colony.mutation_risk + modifiers.mutation_risk).clamp(0.0, 1.0);
         event(
             year,
@@ -265,105 +113,6 @@ impl EcoSimEngine {
                 colony.name, patch.trait_name_zh, patch.mechanism_zh
             ),
         )
-    }
-
-    /// 结算所有在轨菌群：受威胁的衰减，健康的增长并贡献能力。
-    fn settle_colonies(
-        &mut self,
-        env: &PlanetSnapshot,
-        events: &mut Vec<WorldEvent>,
-    ) -> (Activity, Vec<StrainBiomassDelta>) {
-        let year = env.turn;
-        let mut activity = Activity::default();
-        let mut strain_biomass = Vec::new();
-        for colony in &mut self.colonies {
-            if colony.biomass <= 0.0 {
-                continue;
-            }
-            let stock_before = colony.biomass;
-            match Threat::to(colony, env) {
-                Some(threat) => {
-                    let (cause_en, cause_zh) = threat.cause(colony, env);
-                    colony.biomass *= threat.survival();
-                    if colony.biomass < EXTINCT_BELOW {
-                        colony.biomass = 0.0;
-                        events.push(event(
-                            year,
-                            0.9,
-                            format!(
-                                "Strain '{}' ({}) went extinct: {cause_en}.",
-                                colony.name, colony.id
-                            ),
-                            format!("{} 灭绝，死因：{cause_zh}", colony.name),
-                        ));
-                    } else {
-                        events.push(event(
-                            year,
-                            0.6,
-                            format!(
-                                "Strain '{}' ({}) collapsed from {stock_before:.1} to {:.1}: {cause_en}.",
-                                colony.name, colony.id, colony.biomass
-                            ),
-                            format!(
-                                "{} 菌量锐减 {stock_before:.1} → {:.1}，原因：{cause_zh}",
-                                colony.name, colony.biomass
-                            ),
-                        ));
-                    }
-                }
-                None => {
-                    colony.biomass = (colony.biomass * (1.0 + colony.growth_rate)).min(BIOMASS_CAP);
-                    activity.methane += colony.ch4_delta.max(0.0);
-                    activity.oxygen += colony.o2_delta.max(0.0);
-                    activity.detox |= colony.toxin_clear_rate > 0.0;
-                    activity.soil |= genes::builds_soil(colony);
-                    activity.suppress_native |= genes::suppresses_native(colony);
-                }
-            }
-            strain_biomass.push(StrainBiomassDelta {
-                strain_id: colony.id.clone(),
-                before: stock_before,
-                after: colony.biomass,
-            });
-        }
-        (activity, strain_biomass)
-    }
-
-    /// 根据健康菌群的能力，让五条阶梯各走（或不走）一格。
-    fn move_ladders(&mut self, activity: &Activity, year: u32, events: &mut Vec<WorldEvent>) {
-        let trend = if activity.methane > activity.oxygen {
-            GreenhouseTrend::Warming
-        } else if activity.methane < activity.oxygen {
-            GreenhouseTrend::Cooling
-        } else if activity.oxygen > 0.0 {
-            GreenhouseTrend::Balanced
-        } else {
-            GreenhouseTrend::Idle
-        };
-        match trend {
-            GreenhouseTrend::Warming => {
-                self.greenhouse = step_up(self.greenhouse, GREENHOUSE_LADDER.len());
-            }
-            GreenhouseTrend::Cooling => self.greenhouse = self.greenhouse.saturating_sub(1),
-            GreenhouseTrend::Balanced | GreenhouseTrend::Idle => {}
-        }
-        if trend != self.trend {
-            self.trend = trend;
-            let (fact_en, display_zh) = trend.describe();
-            events.push(event(year, 0.6, fact_en.to_owned(), display_zh.to_owned()));
-        }
-        if activity.oxygen > 0.0 {
-            self.oxygen = step_up(self.oxygen, OXYGEN_LADDER.len());
-        }
-        if activity.detox {
-            self.toxin = step_up(self.toxin, TOXIN_LADDER.len());
-        }
-        if activity.soil {
-            self.soil = step_up(self.soil, SOIL_LADDER.len());
-        }
-        if activity.suppress_native {
-            self.native = step_up(self.native, NATIVE_LADDER.len());
-        }
     }
 }
 
@@ -380,28 +129,41 @@ impl IEcoSimEngine for EcoSimEngine {
     }
 
     fn validate_strain_budget(&self, strain: &StrainSpec) -> (bool, f64) {
-        let overload = ((strain.atp_cost - ATP_BUDGET) / ATP_BUDGET).max(0.0);
-        (strain.atp_cost <= ATP_BUDGET, overload)
+        (
+            strain.atp_cost <= ATP_BUDGET,
+            ecology::atp_overload(strain.atp_cost),
+        )
     }
 
     fn deploy_strain(&mut self, strain: StrainSpec, payload_tier: PayloadTier) {
         let year = self.planet.turn;
-        let (tier_en, tier_zh, payload) = match payload_tier {
-            PayloadTier::Probe => ("probe", "探针", PROBE_BIOMASS),
-            PayloadTier::Ark => ("ark", "方舟", ARK_BIOMASS),
+        let (tier_en, tier_zh) = match payload_tier {
+            PayloadTier::Probe => ("probe", "探针"),
+            PayloadTier::Ark => ("ark", "方舟"),
         };
-        if payload_tier == PayloadTier::Probe && self.rng.next_f64() < PROBE_CRASH_CHANCE {
-            self.pending_events.push(event(
-                year,
-                0.4,
-                format!(
-                    "A probe carrying strain '{}' ({}) crashed on landing; nothing was delivered.",
-                    strain.name, strain.id
-                ),
-                format!("探针在着陆时坠毁：{} 这一发没有送达", strain.name),
-            ));
-            return;
+        let (payload, sheltered) = match launch::land(payload_tier, &mut self.rng) {
+            Landing::Crashed => {
+                self.pending_events.push(event(
+                    year,
+                    0.4,
+                    format!(
+                        "A probe carrying strain '{}' ({}) crashed on landing; nothing was delivered.",
+                        strain.name, strain.id
+                    ),
+                    format!("探针在着陆时坠毁：{} 这一发没有送达", strain.name),
+                ));
+                return;
+            }
+            Landing::Delivered { biomass, sheltered } => (biomass, sheltered),
+        };
+        if sheltered && !self.sheltered.contains(&strain.id) {
+            self.sheltered.push(strain.id.clone());
         }
+        let shelter_zh = if sheltered {
+            "，营养基质保护着陆当年不受本土菌竞争"
+        } else {
+            ""
+        };
         match self
             .colonies
             .iter_mut()
@@ -418,7 +180,7 @@ impl IEcoSimEngine for EcoSimEngine {
                         colony.name, colony.id, colony.biomass
                     ),
                     format!(
-                        "{tier_zh}补给：{} 菌量 {stock_before:.1} → {:.1}",
+                        "{tier_zh}补给：{} 菌量 {stock_before:.1} → {:.1}{shelter_zh}",
                         colony.name, colony.biomass
                     ),
                 ));
@@ -431,7 +193,10 @@ impl IEcoSimEngine for EcoSimEngine {
                         "A {tier_en} delivered strain '{}' ({}) with biomass {payload:.0}.",
                         strain.name, strain.id
                     ),
-                    format!("{tier_zh}着陆：{} 落地，初始菌量 {payload:.0}", strain.name),
+                    format!(
+                        "{tier_zh}着陆：{} 落地，初始菌量 {payload:.0}{shelter_zh}",
+                        strain.name
+                    ),
                 ));
                 self.colonies.push(StrainSpec {
                     biomass: payload,
@@ -446,40 +211,277 @@ impl IEcoSimEngine for EcoSimEngine {
         external_patches: Option<Vec<StrainPatch>>,
     ) -> (PlanetSnapshot, PlanetDelta, Vec<WorldEvent>) {
         let year = self.planet.turn;
-        let before = self.planet.clone();
         let mut events = std::mem::take(&mut self.pending_events);
 
+        // 1. 外部补丁。
         for patch in external_patches.unwrap_or_default() {
             events.push(self.apply_patch(&patch, year));
         }
-        let (activity, strain_biomass) = self.settle_colonies(&before, &mut events);
-        self.move_ladders(&activity, year, &mut events);
-        self.write_planet(year + 1);
-        events.extend(milestone_events(&before, &self.planet, year));
+        let env = self.planet.clone();
+
+        // 2. 按回合初环境计算适应度与活性。
+        let states: Vec<ColonyState> = self
+            .colonies
+            .iter()
+            .map(|colony| {
+                let fitness = Fitness::of(colony, &env);
+                ColonyState {
+                    activity: ecology::activity(colony, &fitness),
+                    fitness,
+                }
+            })
+            .collect();
+        let mut flux = MetabolicFlux::default();
+        let mut detox = 0.0;
+        let mut soil_building = 0.0;
+        let mut suppression = 0.0;
+        for (colony, state) in self.colonies.iter().zip(&states) {
+            flux.o2 += colony.o2_delta.max(0.0) * state.activity;
+            flux.ch4 += colony.ch4_delta.max(0.0) * state.activity;
+            detox += colony.toxin_clear_rate * state.activity;
+            soil_building += genes::soil_build_rate(colony) * state.activity;
+            suppression += genes::native_suppress_rate(colony) * state.activity;
+        }
+
+        // 3. 大气。
+        let mut planet = env.clone();
+        planet.turn = year + 1;
+        let report = self.atmosphere.step(&mut planet, flux);
+        if let Some(line) = atmosphere_event(year, &report, &env, &planet) {
+            events.push(line);
+        }
+
+        // 4. 地表：降毒（一级动力学）、造土（趋近上限）。
+        let toxin_cleared =
+            detox * TOXIN_YIELD * env.toxin_idx / (env.toxin_idx + TOXIN_HALF_SATURATION);
+        planet.toxin_idx = (env.toxin_idx - toxin_cleared).max(0.0);
+        planet.soil_fertility = (env.soil_fertility
+            + soil_building * SOIL_YIELD * (1.0 - env.soil_fertility / SOIL_MAX))
+            .min(SOIL_MAX);
+
+        // 5. 本土菌群。
+        planet.native_biomass = ecology::step_natives(env.native_biomass, env.o2_pct, suppression);
+
+        // 6. 菌群增殖。
+        let hosts = env.native_biomass
+            + self
+                .colonies
+                .iter()
+                .filter(|colony| colony.category != StrainCategory::Virus)
+                .fold(0.0, |total, colony| total + colony.biomass);
+        let mut strain_biomass = Vec::new();
+        for (colony, state) in self.colonies.iter_mut().zip(&states) {
+            if colony.biomass <= 0.0 {
+                continue;
+            }
+            let before = colony.biomass;
+            let sheltered = self.sheltered.contains(&colony.id);
+            let step =
+                ecology::step_colony(colony, &state.fitness, env.native_biomass, hosts, sheltered);
+            colony.biomass = step.biomass_after.min(BIOMASS_CAP);
+            if colony.biomass < EXTINCT_BELOW {
+                colony.biomass = 0.0;
+            }
+            if let Some(line) = colony_event(year, colony, before, step.limiting, &env) {
+                events.push(line);
+            }
+            strain_biomass.push(StrainBiomassDelta {
+                strain_id: colony.id.clone(),
+                before,
+                after: colony.biomass,
+            });
+        }
+        self.sheltered.clear();
+
+        // 7. 宜居指数与里程碑。
+        planet.habitability = habitability(&planet);
+        events.extend(milestone_events(&env, &planet, &self.atmosphere, year));
 
         let delta = PlanetDelta {
             turn: year,
-            temp_c: self.planet.temp_c - before.temp_c,
-            o2_pct: self.planet.o2_pct - before.o2_pct,
-            ch4_pct: self.planet.ch4_pct - before.ch4_pct,
-            toxin_idx: self.planet.toxin_idx - before.toxin_idx,
-            radiation_idx: self.planet.radiation_idx - before.radiation_idx,
-            soil_fertility: self.planet.soil_fertility - before.soil_fertility,
-            native_biomass: self.planet.native_biomass - before.native_biomass,
-            habitability: self.planet.habitability - before.habitability,
+            temp_c: planet.temp_c - env.temp_c,
+            o2_pct: planet.o2_pct - env.o2_pct,
+            ch4_pct: planet.ch4_pct - env.ch4_pct,
+            toxin_idx: planet.toxin_idx - env.toxin_idx,
+            radiation_idx: planet.radiation_idx - env.radiation_idx,
+            soil_fertility: planet.soil_fertility - env.soil_fertility,
+            native_biomass: planet.native_biomass - env.native_biomass,
+            habitability: planet.habitability - env.habitability,
             strain_biomass,
         };
+        self.planet = planet;
         (self.planet.clone(), delta, events)
     }
 }
 
-/// 阶梯上一格，到顶则停住。
-fn step_up(index: usize, ladder_len: usize) -> usize {
-    (index + 1).min(ladder_len - 1)
+/// 当年大气变化的事实说明：谁产了多少气、氧气烧掉多少甲烷、冰盖怎么变。
+fn atmosphere_event(
+    year: u32,
+    report: &AtmosphereReport,
+    before: &PlanetSnapshot,
+    after: &PlanetSnapshot,
+) -> Option<WorldEvent> {
+    const NOTICEABLE: f64 = 0.05;
+    if report.o2_produced < NOTICEABLE
+        && report.ch4_produced < NOTICEABLE
+        && report.ch4_oxidized < NOTICEABLE
+    {
+        return None;
+    }
+    let mut parts_zh = Vec::new();
+    let mut parts_en = Vec::new();
+    if report.o2_produced >= NOTICEABLE {
+        parts_zh.push(format!("菌群产氧 +{:.1}%", report.o2_produced));
+        parts_en.push(format!("strains produced {:.1}% O2", report.o2_produced));
+    }
+    if report.ch4_produced >= NOTICEABLE {
+        parts_zh.push(format!("产甲烷 +{:.1}%", report.ch4_produced));
+        parts_en.push(format!("{:.1}% CH4", report.ch4_produced));
+    }
+    if report.ch4_oxidized >= NOTICEABLE {
+        parts_zh.push(format!(
+            "氧气烧掉甲烷 {:.1}%（耗氧 {:.1}%，CO2 现为 {:.1}%）",
+            report.ch4_oxidized,
+            2.0 * report.ch4_oxidized,
+            report.co2_after
+        ));
+        parts_en.push(format!(
+            "oxygen burned {:.1}% CH4 (consuming {:.1}% O2; CO2 now {:.1}%)",
+            report.ch4_oxidized,
+            2.0 * report.ch4_oxidized,
+            report.co2_after
+        ));
+    }
+    let ice_zh = format!(
+        "冰盖 {:.0}% → {:.0}%",
+        report.ice_before * 100.0,
+        report.ice_after * 100.0
+    );
+    Some(event(
+        year,
+        0.4,
+        format!(
+            "Atmosphere: {}. Methane {:.1}% -> {:.1}%, mean temperature {:.1} C -> {:.1} C, ice cover {:.0}% -> {:.0}%.",
+            parts_en.join(", "),
+            before.ch4_pct,
+            after.ch4_pct,
+            before.temp_c,
+            after.temp_c,
+            report.ice_before * 100.0,
+            report.ice_after * 100.0
+        ),
+        format!(
+            "大气：{}；甲烷净变化 {:+.1}%，均温 {:+.1}°C，{ice_zh}",
+            parts_zh.join("，"),
+            after.ch4_pct - before.ch4_pct,
+            after.temp_c - before.temp_c
+        ),
+    ))
+}
+
+/// 菌株净减少时的事实说明（下降不足 5% 不报）。
+fn colony_event(
+    year: u32,
+    colony: &StrainSpec,
+    before: f64,
+    limiting: Option<LimitingFactor>,
+    env: &PlanetSnapshot,
+) -> Option<WorldEvent> {
+    let factor = limiting?;
+    let after = colony.biomass;
+    if after > 0.0 && before - after < before * DECLINE_EVENT_RATIO {
+        return None;
+    }
+    let (cause_en, cause_zh) = match factor {
+        LimitingFactor::Starvation => (
+            format!(
+                "starvation from ATP overload (cost {:.1} > budget {ATP_BUDGET:.0})",
+                colony.atp_cost
+            ),
+            format!(
+                "ATP 代谢过载，入不敷出饿死（能耗 {:.1} > 预算 {ATP_BUDGET:.0}）",
+                colony.atp_cost
+            ),
+        ),
+        LimitingFactor::Temperature if env.temp_c < colony.temp_min => (
+            format!(
+                "cold (mean temperature {:.1} C is below its minimum {:.1} C)",
+                env.temp_c, colony.temp_min
+            ),
+            format!(
+                "低温冻死（均温 {:.1}°C 低于耐受下限 {:.1}°C）",
+                env.temp_c, colony.temp_min
+            ),
+        ),
+        LimitingFactor::Temperature => (
+            format!(
+                "heat (mean temperature {:.1} C is above its maximum {:.1} C)",
+                env.temp_c, colony.temp_max
+            ),
+            format!(
+                "高温热死（均温 {:.1}°C 高于耐受上限 {:.1}°C）",
+                env.temp_c, colony.temp_max
+            ),
+        ),
+        LimitingFactor::Radiation => (
+            format!(
+                "radiation ({:.0} exceeds its resistance {:.0})",
+                env.radiation_idx, colony.radiation_resist
+            ),
+            format!(
+                "辐射致死（辐射 {:.0} 高于抗性 {:.0}）",
+                env.radiation_idx, colony.radiation_resist
+            ),
+        ),
+        LimitingFactor::NativeCompetition => (
+            format!(
+                "outcompeted by native microbes (native biomass {:.1})",
+                env.native_biomass
+            ),
+            format!(
+                "被本土菌群挤占（本土生物量 {:.1}，真菌要压到 {:.1} 以下才能立足）",
+                env.native_biomass,
+                fungi_foothold_natives()
+            ),
+        ),
+        LimitingFactor::HostShortage => (
+            "too few hosts to infect".to_owned(),
+            "可感染的宿主不足".to_owned(),
+        ),
+    };
+    Some(if after <= 0.0 {
+        event(
+            year,
+            0.9,
+            format!(
+                "Strain '{}' ({}) went extinct: {cause_en}.",
+                colony.name, colony.id
+            ),
+            format!("{} 灭绝，死因：{cause_zh}", colony.name),
+        )
+    } else {
+        event(
+            year,
+            0.6,
+            format!(
+                "Strain '{}' ({}) declined from {before:.1} to {after:.1}: {cause_en}.",
+                colony.name, colony.id
+            ),
+            format!(
+                "{} 菌量 {before:.1} → {after:.1}，原因：{cause_zh}",
+                colony.name
+            ),
+        )
+    })
 }
 
 /// 对比结算前后的星球，生成里程碑事件：冰球、各项达标 / 失守、真菌可立足、越过胜利线。
-fn milestone_events(before: &PlanetSnapshot, after: &PlanetSnapshot, year: u32) -> Vec<WorldEvent> {
+fn milestone_events(
+    before: &PlanetSnapshot,
+    after: &PlanetSnapshot,
+    atmosphere: &Atmosphere,
+    year: u32,
+) -> Vec<WorldEvent> {
     let mut events = Vec::new();
 
     if before.temp_c > ICEBALL_TEMP_C && after.temp_c <= ICEBALL_TEMP_C {
@@ -487,12 +489,16 @@ fn milestone_events(before: &PlanetSnapshot, after: &PlanetSnapshot, year: u32) 
             year,
             1.0,
             format!(
-                "Greenhouse collapse: mean temperature fell to {:.1} C and the planet froze into an iceball.",
-                after.temp_c
+                "Greenhouse collapse: methane fell to {:.1}%, mean temperature dropped to {:.1} C, ice covers {:.0}% of the surface. The planet is an iceball.",
+                after.ch4_pct,
+                after.temp_c,
+                atmosphere.ice_cover * 100.0
             ),
             format!(
-                "温室效应崩塌：地表均温跌到 {:.1}°C，星球冻成冰球",
-                after.temp_c
+                "温室效应崩塌：甲烷只剩 {:.1}%，地表均温跌到 {:.1}°C，冰盖覆盖 {:.0}%，星球冻成冰球",
+                after.ch4_pct,
+                after.temp_c,
+                atmosphere.ice_cover * 100.0
             ),
         ));
     } else if before.temp_c <= ICEBALL_TEMP_C && after.temp_c > ICEBALL_TEMP_C {
@@ -519,8 +525,8 @@ fn milestone_events(before: &PlanetSnapshot, after: &PlanetSnapshot, year: u32) 
                     now.name_en, now.value
                 ),
                 format!(
-                    "达标：{} {:.1}（达标线 {}，宜居 +{:.0}）",
-                    now.name_zh, now.value, now.target_zh, now.score
+                    "达标：{} {:.1}（达标线 {}）",
+                    now.name_zh, now.value, now.target_zh
                 ),
             ));
         } else if was.met && !now.met {
@@ -532,23 +538,24 @@ fn milestone_events(before: &PlanetSnapshot, after: &PlanetSnapshot, year: u32) 
                     now.name_en, now.value
                 ),
                 format!(
-                    "失守：{} {:.1}（达标线 {}，宜居 -{:.0}）",
-                    now.name_zh, now.value, now.target_zh, now.score
+                    "失守：{} {:.1}（达标线 {}）",
+                    now.name_zh, now.value, now.target_zh
                 ),
             ));
         }
     }
 
-    if before.native_biomass > FUNGI_NATIVE_LIMIT && after.native_biomass <= FUNGI_NATIVE_LIMIT {
+    let foothold = fungi_foothold_natives();
+    if before.native_biomass > foothold && after.native_biomass <= foothold {
         events.push(event(
             year,
             0.5,
             format!(
-                "Native biomass was suppressed to {:.0}; fungi can now establish.",
+                "Native biomass fell to {:.1}; fungi can now outgrow native competition.",
                 after.native_biomass
             ),
             format!(
-                "本土菌群被压到 {:.0}（≤ {FUNGI_NATIVE_LIMIT:.0}）：真菌可以立足了",
+                "本土菌群降到 {:.1}（≤ {foothold:.1}）：真菌的增殖开始快过本土菌的挤占",
                 after.native_biomass
             ),
         ));
