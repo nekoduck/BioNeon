@@ -58,7 +58,7 @@ BioNeon/
 | --- | --- | --- |
 | Pydantic 模型 | `serde` 结构体 / 强类型 enum + 显式钳制函数 | 同一份定义同时充当存档格式和 AI 状态切片来源 |
 | `Protocol` 接口 | 对象安全的 trait，`Send + Sync` | 实现可热插拔；AI 调用能丢到后台线程，不卡渲染主循环 |
-| FastAPI 后端 + Web 单页 | 单一原生可执行文件，编排器进程内调用 | Steam 覆盖层、成就、云存档都要求原生窗口；一个二进制好打包 |
+| FastAPI 后端 + Web 单页 | 单一原生可执行文件，编排器进程内调用 | Steam 覆盖层要挂在原生渲染窗口上，Steamworks（成就、云存档）要在游戏进程内链接 SDK；单一二进制也好打包 |
 | 仿真里的随机与数学 | 自带 SplitMix64；超越函数走 `libm`；状态保留 6 位小数 | 同种子同操作比特级一致，且跨 Windows / Linux / macOS 一致，存档和战报回放才可靠 |
 | 依赖 | 目前仅 `serde`、`libm`（MIT / Apache-2.0） | 闭源商业发行无许可证风险；workspace 设了 `publish = false` |
 
