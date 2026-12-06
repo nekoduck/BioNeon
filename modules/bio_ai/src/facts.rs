@@ -6,7 +6,7 @@ use contracts::{MutationDirection, PlanetDelta, PlanetSnapshot, StrainCategory, 
 
 use crate::policy;
 use crate::ports::AiState;
-use crate::prompts::keys;
+use crate::prompts::{self, keys};
 
 /// 混合触发下 Code 对本回合的裁定：先算后判里的“先算”。
 ///
@@ -47,6 +47,52 @@ impl Crisis {
             Self::Ambiguous | Self::Calm => return None,
         })
     }
+
+    /// 混合触发的唤醒裁定：唤不唤醒 LLM、按哪个方向突变。引擎和体验台都只认这一处。
+    ///
+    /// 明显危机 Code 直接拍板，中间地带看 Jev 的选择压力过不过唤醒线；方向取 Jev 判的，
+    /// Jev 给不出具体方向时用危机对应的保底方向。返回 `None` 即不唤醒。
+    pub fn wake(
+        self,
+        selection_pressure: f64,
+        jev_direction: Option<MutationDirection>,
+    ) -> Option<MutationDirection> {
+        if self == Self::Calm {
+            return None;
+        }
+        let triggered =
+            self.is_hard_crisis() || selection_pressure > policy::MUTATION_WAKE_THRESHOLD;
+        if !triggered {
+            return None;
+        }
+        jev_direction.or_else(|| self.suggested_direction())
+    }
+
+    /// 给 LLM 看的英文裁定：今年是什么把生态推到了转折点。
+    ///
+    /// 由 Code 按事实判定后交给 LLM 作为叙事落点，LLM 不必自己从原始数字里估量轻重。
+    pub fn describe_en(self) -> &'static str {
+        match self {
+            Self::ColdCrash => {
+                "cold crash: the frozen planet cooled further and the engineered strains suffered \
+                 a mass die-off"
+            }
+            Self::OxygenShock => {
+                "oxygen shock: an oxygen surge is poisoning the native anaerobic life"
+            }
+            Self::HostCollapse => {
+                "host collapse: native life is nearly gone, leaving viruses without their hosts"
+            }
+            Self::MethaneRunaway => {
+                "runaway heating: the planet is overheating fast while methane producers thrive"
+            }
+            Self::DieOff => "mass die-off of the engineered strains with no single dominant cause",
+            Self::Ambiguous => {
+                "no single decisive crisis: moderate stress that the judge rated as pivotal"
+            }
+            Self::Calm => "a calm year with no pivotal pressure",
+        }
+    }
 }
 
 /// 相对变化（%）；原值为 0 时记 0。
@@ -72,6 +118,9 @@ pub struct StrainFact {
     pub before: f64,
     /// 本回合结算后的生物量；0 即灭绝。
     pub after: f64,
+    /// 菌株当前全部数值的英文简述（与基因魔改时的基础菌株简述同一种写法），
+    /// 给 LLM 做突变补丁的量级参照。
+    pub traits_en: String,
 }
 
 impl StrainFact {
@@ -155,6 +204,7 @@ impl PressureFacts {
                     mutation_risk: strain.mutation_risk,
                     before,
                     after,
+                    traits_en: prompts::strain_brief_en(strain),
                 }
             })
             .collect();
@@ -318,6 +368,16 @@ impl PressureFacts {
                 )
             })
             .collect();
+        if lines.is_empty() {
+            "none".to_owned()
+        } else {
+            lines.join("; ")
+        }
+    }
+
+    /// 活着的菌株的当前数值，每株一句（突变补丁的量级参照，只给 LLM）。
+    pub fn living_traits_en(&self) -> String {
+        let lines: Vec<&str> = self.living().map(|fact| fact.traits_en.as_str()).collect();
         if lines.is_empty() {
             "none".to_owned()
         } else {

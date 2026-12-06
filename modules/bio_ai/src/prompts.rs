@@ -5,7 +5,8 @@
 
 use contracts::{GeneJevVerdict, MutationDirection, PlanetSnapshot, StrainCategory, StrainSpec};
 
-use crate::facts::PressureFacts;
+use crate::facts::{Crisis, PressureFacts};
+use crate::policy::{self, ModifierField, ModifierLimits};
 use crate::ports::{AiState, JevQuestion, JevRequest, LlmRequest, LlmTask};
 
 /// state 的键和问题的键：流水线写入、读取，剧本 AI 也按它们取数，共用一份。
@@ -42,6 +43,10 @@ pub mod keys {
     pub const LARGEST_CELLULAR_STRAIN: &str = "largest_cellular_strain_id";
     pub const JEV_MUTATION_DIRECTION: &str = "jev_mutation_direction";
     pub const JEV_COLLAPSE_RISK: &str = "jev_collapse_risk";
+    /// Code 的危机裁定（英文），只给发明突变的 LLM 作叙事落点。
+    pub const DECISIVE_PRESSURE: &str = "decisive_pressure";
+    /// 活着的菌株的当前数值，只给发明突变的 LLM 作补丁量级参照。
+    pub const LIVING_STRAIN_TRAITS: &str = "living_strain_traits";
     /// LLM 发明的突变事件的英文事实，送 Jev 质检。
     pub const MUTATION_EVENT: &str = "mutation_event";
 
@@ -91,30 +96,126 @@ pub fn direction_choice(direction: MutationDirection) -> &'static str {
         .map_or(DIRECTION_NONE, |(name, _)| name)
 }
 
-const SUMMARIZE_INSTRUCTION: &str = "Rewrite the player's Chinese gene-modification idea as one \
-    concise English sentence. Keep every claimed capability and every stated cost or trade-off; \
-    add nothing. Output JSON: {\"summary_en\": string}.";
+/// LLM 输出字段的英文说明。
+///
+/// 任务指令和结构化输出的 JSON Schema（`live::schema`）共用这一份：约束写在字段上，
+/// 两处说法不会打架。散文字段一律定性描述，不写性状数字——数值归 Code 管，
+/// 钳制和 Jev 惩罚都在 LLM 之后才落定，散文里的数字注定对不上最终面板。
+pub mod field_docs {
+    /// 每个任务指令开头的语言规则。字段说明本身是英文写的，不把语言要求单独讲清楚，
+    /// 模型容易跟着说明的语言把中文字段写成英文。
+    pub const LANGUAGE_RULE: &str = "Language rule: every field whose name ends in _zh must be \
+        written entirely in Simplified Chinese (简体中文); strain ids may appear as-is. Every \
+        field whose name ends in _en must be in English.";
+    pub const SUMMARY_EN: &str = "One concise English sentence that keeps every claimed \
+        capability and every stated cost or trade-off of the player's idea, and adds nothing.";
+    // `_zh` 字段的说明用中文写：说明的语言就是内容的语言，模型不会被英文说明带成英文。
+    pub const TRAIT_NAME_ZH: &str = "用简体中文写：性状的简短名称。";
+    pub const MECHANISM_ZH: &str = "用简体中文写，最多两句：这个性状如何起作用、细胞为此付出什么代价。只做定性描述，不写性状数值。";
+    pub const HIDDEN_SIDE_EFFECT_ZH: &str =
+        "用简体中文写，只写一句：恰好一个玩家没有要求的生态副作用。只做定性描述，不写性状数值。";
+    pub const PATCH_FACT_EN: &str = "One English clause starting with a past-tense verb that \
+        states what the trait does; its direction must agree with the modifiers.";
+    pub const TARGET_STRAIN_ID: &str =
+        "Id of the living strain this patch changes, exactly as listed in living_strains.";
+    pub const MODIFIERS: &str = "Additive deltas on the strain's current values. Give all nine \
+        fields; write 0 for every trait the patch leaves unchanged.";
+    pub const MUTATION_NAME_ZH: &str = "用简体中文写：突变体或生态事件的简短名称。";
+    pub const DESCRIPTION_ZH: &str = "用简体中文写，最多三句。故事以 decisive_pressure 为落点，\
+        其他变化按实际大小如实描述，不夸大。不写性状数值；星球事实可以照 state 原样引用。";
+    pub const MUTATION_FACT_EN: &str =
+        "One English sentence stating the event, consistent with the planetary facts.";
+    pub const PATCHES: &str = "One patch per living strain the event changes.";
+}
 
-const DESIGN_PATCH_INSTRUCTION: &str = "You are the lead synthetic biologist of a terraforming \
-    program. Turn the approved proposal into ONE trait patch for the base organism. Every benefit \
-    must carry a metabolic cost, and the patch must have exactly one hidden ecological side effect \
-    the player did not ask for. Names and explanations are in Chinese; fact_en is one English \
-    clause starting with a past-tense verb. Output JSON: {\"trait_name_zh\": string, \
-    \"mechanism_zh\": string, \"hidden_side_effect_zh\": string, \"fact_en\": string, \
-    \"modifiers\": {\"atp_cost\", \"growth_rate\", \"o2_delta\", \"ch4_delta\", \
-    \"toxin_clear_rate\", \"radiation_resist\", \"temp_min\", \"temp_max\", \"mutation_risk\"}}. \
-    Modifiers are additive deltas on the base organism; omit the ones that stay zero. Keep \
-    mechanism_zh and hidden_side_effect_zh to at most two sentences each.";
+/// 一个修正字段给 LLM 看的完整说明：含义、单位、正负号，以及 Code 会钳到的区间。
+///
+/// 区间直接取自 `policy` 的钳制表，不另抄一份：LLM 知道边界，草稿就落在边界内，
+/// 散文与最终数值不会因为事后钳制而脱节。
+pub fn modifier_doc_en(field: ModifierField, limits: &ModifierLimits) -> String {
+    let (low, high) = limits.range(field);
+    format!(
+        "{}. Allowed {low:+} to {high:+}; the game clamps anything outside.",
+        field.meaning_en()
+    )
+}
 
-const INVENT_MUTATION_INSTRUCTION: &str = "Invent ONE concrete emergent mutant or ecological \
-    event driven by the selection pressure described in the state, in the direction chosen by the \
-    judge. Stay strictly consistent with the planetary facts and only refer to living strains, by \
-    id. Names and explanations are in Chinese; every fact_en is English. Output JSON: \
-    {\"name_zh\": string, \"description_zh\": string, \"fact_en\": string, \"patches\": \
-    [{\"target_strain_id\": string, \"trait_name_zh\": string, \"mechanism_zh\": string, \
-    \"hidden_side_effect_zh\": string, \"fact_en\": string, \"modifiers\": {...}}]}. Each patch \
-    changes one living strain through additive modifiers. Keep description_zh to at most three \
-    sentences, and each patch's mechanism_zh and hidden_side_effect_zh to at most two sentences.";
+/// 九个修正字段的说明清单，每行一个。
+fn modifier_list_en(limits: &ModifierLimits) -> String {
+    ModifierField::ALL
+        .iter()
+        .map(|field| {
+            format!(
+                "    - {}: {}",
+                field.json_key(),
+                modifier_doc_en(*field, limits)
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 字段清单，每行一个“- 名字: 说明”。
+fn field_list(fields: &[(&str, &str)]) -> String {
+    fields
+        .iter()
+        .map(|(name, doc)| format!("- {name}: {doc}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn summarize_instruction() -> String {
+    format!(
+        "Rewrite the player's Chinese gene-modification idea in English.\nOutput JSON fields:\n{}",
+        field_list(&[("summary_en", field_docs::SUMMARY_EN)])
+    )
+}
+
+fn design_patch_instruction() -> String {
+    format!(
+        "You are the lead synthetic biologist of a terraforming program. Turn the approved \
+         proposal into ONE trait patch for the base organism, whose current values are in \
+         base_organism. Every benefit must carry a metabolic cost.\n{}\nOutput JSON fields:\n{}\n\
+         Modifier fields:\n{}",
+        field_docs::LANGUAGE_RULE,
+        field_list(&[
+            ("trait_name_zh", field_docs::TRAIT_NAME_ZH),
+            ("mechanism_zh", field_docs::MECHANISM_ZH),
+            ("hidden_side_effect_zh", field_docs::HIDDEN_SIDE_EFFECT_ZH),
+            ("fact_en", field_docs::PATCH_FACT_EN),
+            ("modifiers", field_docs::MODIFIERS),
+        ]),
+        modifier_list_en(&policy::SYNTHESIS_LIMITS),
+    )
+}
+
+fn invent_mutation_instruction() -> String {
+    format!(
+        "Invent ONE concrete emergent mutant or ecological event driven by this year's \
+         selection pressure, in the direction chosen by the judge (jev_mutation_direction). \
+         decisive_pressure is the game's own reading of what pushed the ecosystem to a turning \
+         point. Stay strictly consistent with the planetary facts and refer only to living \
+         strains, by id. living_strain_traits gives each living strain's current values: size \
+         every modifier against them and against how pivotal the event is.\n{}\n\
+         Output JSON fields:\n{}\nEach patch has:\n{}\nModifier fields:\n{}",
+        field_docs::LANGUAGE_RULE,
+        field_list(&[
+            ("name_zh", field_docs::MUTATION_NAME_ZH),
+            ("description_zh", field_docs::DESCRIPTION_ZH),
+            ("fact_en", field_docs::MUTATION_FACT_EN),
+            ("patches", field_docs::PATCHES),
+        ]),
+        field_list(&[
+            ("target_strain_id", field_docs::TARGET_STRAIN_ID),
+            ("trait_name_zh", field_docs::TRAIT_NAME_ZH),
+            ("mechanism_zh", field_docs::MECHANISM_ZH),
+            ("hidden_side_effect_zh", field_docs::HIDDEN_SIDE_EFFECT_ZH),
+            ("fact_en", field_docs::PATCH_FACT_EN),
+            ("modifiers", field_docs::MODIFIERS),
+        ]),
+        modifier_list_en(&policy::MUTATION_LIMITS),
+    )
+}
 
 fn category_en(category: StrainCategory) -> &'static str {
     match category {
@@ -169,7 +270,7 @@ pub fn planet_brief_en(planet: &PlanetSnapshot) -> String {
 pub fn summarize_idea(base: &StrainSpec, idea_zh: &str) -> LlmRequest {
     LlmRequest {
         task: LlmTask::SummarizeIdea,
-        instruction: SUMMARIZE_INSTRUCTION.to_owned(),
+        instruction: summarize_instruction(),
         state: AiState::new()
             .with(keys::BASE_ORGANISM, strain_brief_en(base))
             .with(keys::PLAYER_IDEA_ZH, idea_zh),
@@ -253,7 +354,7 @@ pub fn design_patch(
 ) -> LlmRequest {
     LlmRequest {
         task: LlmTask::DesignPatch,
-        instruction: DESIGN_PATCH_INSTRUCTION.to_owned(),
+        instruction: design_patch_instruction(),
         state: AiState::new()
             .with(keys::BASE_ORGANISM, strain_brief_en(base))
             .with(keys::PLANET_CONTEXT, planet_brief_en(planet))
@@ -343,16 +444,23 @@ pub fn mutation_pressure(facts: &PressureFacts) -> JevRequest {
 }
 
 /// 突变第 2 步（LLM）：压力过线后，发明一个涌现突变体。
+///
+/// 在 Jev 看过的事实之外，再给 LLM 两项 Code 算好的东西：危机裁定（叙事落点，
+/// 免得它从原始数字里自己估量轻重）和活着的菌株的当前数值（补丁量级参照）。
+/// 这两项不进 Jev 的 state，Jev 的判定口径不变。
 pub fn invent_mutation(
     facts: &PressureFacts,
+    crisis: Crisis,
     direction: MutationDirection,
     collapse_risk: u8,
 ) -> LlmRequest {
     LlmRequest {
         task: LlmTask::InventMutation,
-        instruction: INVENT_MUTATION_INSTRUCTION.to_owned(),
+        instruction: invent_mutation_instruction(),
         state: facts
             .to_state()
+            .with(keys::DECISIVE_PRESSURE, crisis.describe_en())
+            .with(keys::LIVING_STRAIN_TRAITS, facts.living_traits_en())
             .with(keys::JEV_MUTATION_DIRECTION, direction_choice(direction))
             .with(keys::JEV_COLLAPSE_RISK, collapse_risk.to_string()),
     }

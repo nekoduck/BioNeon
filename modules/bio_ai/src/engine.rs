@@ -89,11 +89,7 @@ impl BioAiEngine {
     fn summarize(&self, base: &StrainSpec, idea_zh: &str) -> Result<String, AiError> {
         let json = self.llm.generate(&prompts::summarize_idea(base, idea_zh))?;
         let draft: IdeaSummaryDraft = drafts::parse(&json)?;
-        let summary = draft.summary_en.trim();
-        if summary.is_empty() {
-            return Err(AiError::InvalidResponse("英文摘要是空的".to_owned()));
-        }
-        Ok(summary.to_owned())
+        Ok(draft.summary_en.trim().to_owned())
     }
 
     /// 魔改第 2 步：Jev 单次 Fan-Out，五个问题一次问完。
@@ -303,28 +299,22 @@ impl IBioAIEngine for BioAiEngine {
         let answers = self.jev.fan_out(&prompts::mutation_pressure(&facts)).ok()?;
         let selection_pressure = answers.noul(keys::ESCALATE_MUTATION).ok()?;
 
-        // 4. 是否唤醒：明显危机 Code 拍板，中间地带看 Jev 的选择压力过不过唤醒线。
-        let triggered =
-            crisis.is_hard_crisis() || selection_pressure > policy::MUTATION_WAKE_THRESHOLD;
-        if !triggered {
-            return None;
-        }
+        // 4. 是否唤醒、按哪个方向：明显危机 Code 拍板，中间地带看 Jev 的选择压力过不过唤醒线；
+        //    方向由 Jev 判，Jev 给不出具体方向时用危机对应的保底方向（规则见 `Crisis::wake`）。
+        let jev_direction = answers
+            .choice(keys::MUTATION_DIRECTION)
+            .ok()
+            .and_then(prompts::direction_from_choice);
+        let direction = crisis.wake(selection_pressure, jev_direction)?;
         let collapse_risk = answers
             .score(keys::COLLAPSE_RISK, prompts::COLLAPSE_RISK_LEVELS)
             .ok()?;
 
-        // 方向由 Jev 判；Jev 给不出具体方向时，用危机对应的保底方向兜底。
-        let direction = answers
-            .choice(keys::MUTATION_DIRECTION)
-            .ok()
-            .and_then(prompts::direction_from_choice)
-            .or_else(|| crisis.suggested_direction())?;
-
-        // 3. 过线：唤醒 LLM 发明突变体。
-        let request = prompts::invent_mutation(&facts, direction, collapse_risk);
+        // 5. 过线：唤醒 LLM 发明突变体。Code 的危机裁定一并交给它，作为叙事的落点。
+        let request = prompts::invent_mutation(&facts, crisis, direction, collapse_risk);
         let draft: MutationDraft = drafts::parse(&self.llm.generate(&request).ok()?).ok()?;
 
-        // 4. Code：只留打在活着的菌株上的补丁，数值钳进区间。
+        // 6. Code：只留打在活着的菌株上的补丁，数值钳进区间。
         let patches: Vec<StrainPatch> = draft
             .patches
             .into_iter()
@@ -343,7 +333,7 @@ impl IBioAIEngine for BioAiEngine {
             })
             .collect();
 
-        // 5. Jev 质检：违背星球事实或提到已灭绝菌株的产出不进账本。
+        // 7. Jev 质检：违背星球事实或提到已灭绝菌株的产出不进账本。
         let quality = self
             .jev
             .fan_out(&prompts::mutation_qc(&facts, &draft.fact_en))

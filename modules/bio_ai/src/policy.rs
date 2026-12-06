@@ -116,6 +116,57 @@ impl ModifierField {
         }
     }
 
+    /// LLM 输出 JSON 里的字段名，与 `drafts::ModifiersDraft` 的字段同名。
+    pub fn json_key(self) -> &'static str {
+        match self {
+            Self::AtpCost => "atp_cost",
+            Self::GrowthRate => "growth_rate",
+            Self::O2Delta => "o2_delta",
+            Self::Ch4Delta => "ch4_delta",
+            Self::ToxinClearRate => "toxin_clear_rate",
+            Self::RadiationResist => "radiation_resist",
+            Self::TempMin => "temp_min",
+            Self::TempMax => "temp_max",
+            Self::MutationRisk => "mutation_risk",
+        }
+    }
+
+    /// 给 LLM 看的英文释义：这个增量改的是什么、单位、正负号的含义。
+    ///
+    /// 字段名本身有歧义（例如 `temp_min` 为负是“更耐寒”），不写清楚 LLM 就会把方向说反。
+    pub fn meaning_en(self) -> &'static str {
+        match self {
+            Self::AtpCost => {
+                "change to the ATP energy the cell spends to stay alive; positive = costlier"
+            }
+            Self::GrowthRate => {
+                "change to the yearly growth rate (a fraction, e.g. 0.6); positive = grows faster"
+            }
+            Self::O2Delta => {
+                "change to oxygen output; positive = releases more O2, negative = releases less \
+                 or consumes it"
+            }
+            Self::Ch4Delta => {
+                "change to methane output; positive = releases more CH4, negative = releases less \
+                 or consumes it"
+            }
+            Self::ToxinClearRate => "change to toxin clearance; positive = clears more toxins",
+            Self::RadiationResist => {
+                "change to radiation resistance on a 0-100 scale; positive = tougher"
+            }
+            Self::TempMin => {
+                "change to the lowest survivable temperature in C; NEGATIVE = survives colder, \
+                 positive = less cold-hardy"
+            }
+            Self::TempMax => {
+                "change to the highest survivable temperature in C; positive = survives hotter"
+            }
+            Self::MutationRisk => {
+                "change to mutation risk (a 0-1 probability); positive = less stable genome"
+            }
+        }
+    }
+
     /// 补丁里这个字段的增量。
     pub fn of_modifiers(self, modifiers: &StrainModifiers) -> f64 {
         match self {

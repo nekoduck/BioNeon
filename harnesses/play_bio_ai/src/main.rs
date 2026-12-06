@@ -10,8 +10,10 @@ use std::io::{self, BufRead, IsTerminal, Write};
 use std::time::{Duration, Instant};
 
 use bio_ai::BioAiEngine;
+use bio_ai::drafts::{self, MutationDraft};
+use bio_ai::facts::{Crisis, PressureFacts};
 use bio_ai::policy::{self, ModifierField};
-use bio_ai::ports::{JevAnswer, JevQuestionKind, JevRequest, JevResponse};
+use bio_ai::ports::{JevAnswer, JevQuestionKind, JevRequest, JevResponse, LlmTask};
 use bio_ai::prompts::{self, keys};
 use bio_ai::scripted::ideas::{IDEAS, IdeaGroup};
 use bio_ai::trace::{AiCall, TraceLog};
@@ -494,6 +496,8 @@ struct SynthesisRun {
 
 /// 一次突变评估调用。
 struct MutationRun {
+    /// Code 对这组输入的危机裁定，与引擎用的是同一个函数；`None` 是没有活着的工程菌。
+    crisis: Option<Crisis>,
     event: Option<MutationEvent>,
     calls: Vec<AiCall>,
     elapsed: Duration,
@@ -547,12 +551,15 @@ impl Bench {
 
     fn mutate(&self, disaster: &Disaster, bases: &[StrainSpec]) -> MutationRun {
         let (planet, delta, strains) = disaster.inputs(bases);
+        let facts = PressureFacts::compute(&planet, &delta, &strains);
+        let crisis = facts.living().next().map(|_| facts.crisis());
         let mark = self.trace.len();
         let started = Instant::now();
         let event = self
             .engine
             .evaluate_and_spawn_mutation(&planet, &delta, &strains);
         MutationRun {
+            crisis,
             event,
             elapsed: started.elapsed(),
             calls: self.trace.since(mark),
@@ -624,9 +631,93 @@ fn pressure_answers(calls: &[AiCall]) -> Option<PressureAnswers> {
 }
 
 /// 压力是否过了唤醒线、且 Jev 选了一个具体方向：过了就应该有突变体产出。
-fn should_spawn(answers: &PressureAnswers) -> bool {
-    answers.pressure > policy::MUTATION_WAKE_THRESHOLD
-        && prompts::direction_from_choice(&answers.direction).is_some()
+impl MutationRun {
+    /// 引擎这次唤醒了 LLM 没有。直接问引擎用的那条规则（`Crisis::wake`），
+    /// 不在体验台另写一份触发条件，免得两边口径分叉。
+    fn woke(&self) -> bool {
+        match (self.crisis, pressure_answers(&self.calls)) {
+            (Some(crisis), Some(answers)) => crisis
+                .wake(
+                    answers.pressure,
+                    prompts::direction_from_choice(&answers.direction),
+                )
+                .is_some(),
+            _ => false,
+        }
+    }
+}
+
+/// 唤醒了却没有产出时卡在哪一步。
+///
+/// 引擎对突变的失败一律降级成 `None`，原因不出接口；这里按调用记录逐步复核，
+/// LLM 输出用引擎同一个解析函数（含语义自检）重验，不另写一套判断。
+fn mutation_failure_zh(calls: &[AiCall]) -> String {
+    let invent = calls.iter().find_map(|call| match call {
+        AiCall::Llm {
+            request, outcome, ..
+        } if request.task == LlmTask::InventMutation => Some(outcome),
+        _ => None,
+    });
+    match invent {
+        None => "唤醒后没有调用 LLM：Jev 的崩溃风险回答读不出".to_owned(),
+        Some(Err(error)) => format!("LLM 调用失败：{error}"),
+        Some(Ok(json)) => match drafts::parse::<MutationDraft>(json) {
+            Err(error) => format!(
+                "LLM 输出没过 Code 校验：{error}；原始输出：{}",
+                llm_output_excerpt(calls, LlmTask::InventMutation).unwrap_or_default()
+            ),
+            Ok(_) => match jev_call(calls, keys::CONTRADICTS_PLANET_FACTS) {
+                Some((_, response)) => format!(
+                    "被 Jev 质检拦截：违背星球事实 {} | 提到已灭绝菌株 {}（拦截线 {:.2}）",
+                    noul_text(response, keys::CONTRADICTS_PLANET_FACTS),
+                    noul_text(response, keys::MENTIONS_EXTINCT_SPECIES),
+                    policy::QC_REJECT_THRESHOLD
+                ),
+                None => "Jev 质检调用失败".to_owned(),
+            },
+        },
+    }
+}
+
+/// 某个 LLM 任务最近一次成功返回的原始 JSON（截断），没过 Code 校验时用来留证据。
+///
+/// 真实 LLM 偶发“结构合法但内容空空”的输出，复现不了；不留下原文就没法分析成因。
+fn llm_output_excerpt(calls: &[AiCall], task: LlmTask) -> Option<String> {
+    const MAX_CHARS: usize = 600;
+    calls.iter().rev().find_map(|call| match call {
+        AiCall::Llm {
+            request,
+            outcome: Ok(json),
+            ..
+        } if request.task == task => {
+            let mut excerpt: String = json.chars().take(MAX_CHARS).collect();
+            if json.chars().count() > MAX_CHARS {
+                excerpt.push('…');
+            }
+            Some(excerpt)
+        }
+        _ => None,
+    })
+}
+
+fn noul_text(response: &JevResponse, key: &str) -> String {
+    response
+        .noul(key)
+        .map_or_else(|_| "读不出".to_owned(), |value| format!("{value:.2}"))
+}
+
+/// Code 危机裁定的中文说明。
+fn crisis_zh(crisis: Option<Crisis>) -> &'static str {
+    match crisis {
+        None => "没有活着的工程菌：不问 Jev",
+        Some(Crisis::ColdCrash) => "冷崩溃：明显危机，Code 硬触发",
+        Some(Crisis::OxygenShock) => "氧气冲击：明显危机，Code 硬触发",
+        Some(Crisis::HostCollapse) => "宿主崩溃：明显危机，Code 硬触发",
+        Some(Crisis::MethaneRunaway) => "失控升温：明显危机，Code 硬触发",
+        Some(Crisis::DieOff) => "大规模死亡：明显危机，Code 硬触发",
+        Some(Crisis::Ambiguous) => "中间地带：看 Jev 的选择压力过不过唤醒线",
+        Some(Crisis::Calm) => "明显平静：Code 直接压制，不问 Jev",
+    }
 }
 
 // ───────────────────────── 文本与排版 ─────────────────────────
@@ -1091,6 +1182,11 @@ impl Lab {
         if let Some(reason) = &result.rejection_reason_zh {
             println!("  原因  {reason}");
         }
+        if result.outcome == SynthesisOutcome::Unavailable {
+            if let Some(excerpt) = llm_output_excerpt(&run.calls, LlmTask::DesignPatch) {
+                println!("  LLM 原始输出  {excerpt}");
+            }
+        }
         if let (Some(patch), Some(strain)) = (&result.patch, &result.strain) {
             println!("  LLM 合成");
             println!("    性状名      「{}」", patch.trait_name_zh);
@@ -1249,16 +1345,13 @@ impl Lab {
 
     /// 模式 B 的完整展示：Jev 压力判定、LLM 突变体、Jev 质检。
     fn print_mutation(&self, run: &MutationRun) {
-        let pressure = jev_call(&run.calls, keys::ESCALATE_MUTATION);
-        match pressure {
-            Some((request, response)) => {
-                println!(
-                    "    Jev 压力判定（1 次 Fan-Out，{} 问）",
-                    request.questions.len()
-                );
-                print_answers(request, response, "      ");
-            }
-            None => println!("    没有活着的工程菌：引擎没有询问 Jev"),
+        println!("    Code 裁定  {}", crisis_zh(run.crisis));
+        if let Some((request, response)) = jev_call(&run.calls, keys::ESCALATE_MUTATION) {
+            println!(
+                "    Jev 压力判定（1 次 Fan-Out，{} 问）",
+                request.questions.len()
+            );
+            print_answers(request, response, "      ");
         }
         match &run.event {
             Some(event) => {
@@ -1298,15 +1391,11 @@ impl Lab {
                     event.turn
                 );
             }
-            None => println!(
-                "    结果  {}",
-                match pressure_answers(&run.calls) {
-                    Some(answers) if should_spawn(&answers) =>
-                        "压力过线，但没有产出（AI 失败、输出无法解析或被 Jev 质检拦截），接口返回 None",
-                    Some(_) => "未触发：接口返回 None，没有调用 LLM",
-                    None => "接口返回 None",
-                }
+            None if run.woke() => println!(
+                "    结果  已唤醒，但没有产出，接口返回 None。卡在：{}",
+                mutation_failure_zh(&run.calls)
             ),
+            None => println!("    结果  未触发：接口返回 None，没有调用 LLM"),
         }
         println!(
             "    耗时  {}（{}）",
@@ -1373,6 +1462,11 @@ impl Lab {
                 );
                 if let Some(reason) = &result.rejection_reason_zh {
                     println!("     原因    {reason}");
+                }
+                if result.outcome == SynthesisOutcome::Unavailable {
+                    if let Some(excerpt) = llm_output_excerpt(&run.calls, LlmTask::DesignPatch) {
+                        println!("     原文    {excerpt}");
+                    }
                 }
             }
             class => {
@@ -1490,6 +1584,7 @@ impl Lab {
             );
             println!("     快照  {}", disaster.environment_zh());
             println!("     在轨  {}", disaster.strains_zh(&self.bases).join("；"));
+            println!("     Code  {}", crisis_zh(run.crisis));
             let answers = pressure_answers(&run.calls);
             if let Some(answers) = &answers {
                 println!(
@@ -1543,9 +1638,12 @@ impl Lab {
                     }
                 }
                 None => {
-                    if answers.as_ref().is_some_and(should_spawn) {
+                    if run.woke() {
                         blocked_by_qc += 1;
-                        println!("     结果  压力过线，但没有产出（AI 失败或被 Jev 质检拦截）");
+                        println!(
+                            "     结果  已唤醒，但没有产出。卡在：{}",
+                            mutation_failure_zh(&run.calls)
+                        );
                     } else {
                         println!("     结果  未触发：接口返回 None，没有调用 LLM");
                     }
@@ -1557,7 +1655,7 @@ impl Lab {
         }
         println!(
             "统计：温和 / 中度状态 {} 组，触发 {} 组；极端压力 {} 组，触发 {} 组；\
-             压力过线但没有产出 {blocked_by_qc} 组。",
+             已唤醒但没有产出 {blocked_by_qc} 组。",
             calm.0, calm.1, extreme.0, extreme.1
         );
         println!(
@@ -1633,12 +1731,11 @@ impl Lab {
         for preset in &snapshots {
             ordinal += 1;
             let run = bench.mutate(&Disaster::from_preset(preset), &self.bases);
-            let answers = pressure_answers(&run.calls);
             let outcome = match &run.event {
                 Some(event) => format!("触发「{}」", event.name_zh),
-                None if answers.as_ref().is_some_and(should_spawn) => {
+                None if run.woke() => {
                     lost_mutations += 1;
-                    "过线但没有产出".to_owned()
+                    "唤醒但没有产出".to_owned()
                 }
                 None => {
                     silent_times.push(run.elapsed);
@@ -1651,6 +1748,9 @@ impl Lab {
                 pad_right(&call_counts(&run.calls), 30),
                 millis(run.elapsed)
             );
+            if run.event.is_none() && run.woke() {
+                println!("      卡在：{}", mutation_failure_zh(&run.calls));
+            }
         }
 
         let longest = |times: &[Duration]| times.iter().max().copied().unwrap_or_default();
@@ -1663,7 +1763,7 @@ impl Lab {
         };
         println!("统计（{ordinal} 次调用）");
         println!(
-            "  结构解析失败  {} 次（魔改没有产出 {no_output} 次；突变过线但没有产出 {lost_mutations} 次）。红线：0 次。",
+            "  结构解析失败  {} 次（魔改没有产出 {no_output} 次；突变唤醒但没有产出 {lost_mutations} 次）。红线：0 次。",
             no_output + lost_mutations
         );
         println!(

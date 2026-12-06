@@ -1,0 +1,123 @@
+《创世菌株》阶段二体验台 · 外星生物实验室（bio_ai：AI 基因工坊与生态涌现引擎）
+AI 后端：真实 AI（Jev = TypeSafe System-1，LLM = Claude），走官方 HTTP 端点。
+模式 A 基因魔改对抗台：b 选基础菌株，i 看示例脑洞，m <中文脑洞> 提交。
+模式 B 突变压力测试台：k 看预置快照，e 填灾难参数，d 抽取突变。
+p <1-4> 跑 Gate 2 预设，ai 切换后端，v 开关 AI 调用明细，? 看全部命令。
+[实验室] > p 2
+【Gate 2 · 2】真实生物学巧思：5 条有依据的创意，基础菌株 蓝藻光合产氧菌
+[01] 移植嗜辐射黑真菌黑色素抗紫外，代价是减缓一半分裂速度
+     摘要    Transplant melanin-producing radiotrophic black fungus genes to give the bacteria UV resistance, at the cost of halving its division rate.
+     Jev     许愿 0.07 | 合理性 4/5 | ATP 惩罚档 4/5 | 基因不稳定 3/5 | 伦理争议 0.08
+     结局    合成「黑色素辐射防护」
+     机理    移植的黑色素合成基因使细胞在表面积累色素，吸收并分散紫外与电离辐射能量，从而保护遗传物质。维持色素合成与辐射修复需要额外消耗能量，同时细胞分裂速度因资源分配而明显减慢。
+     副作用  黑色素沉积使菌体颜色变深，降低了表层的光线透过率，可能抑制周围其他微生物的光合活动。
+     数值    ATP 能耗 5.00 → 9.30，增殖率 0.60 → 0.30，抗辐射阈值 80.00 → 95.00，变异风险 0.10 → 0.11
+[02] 给产氧菌加装休眠壳，遇低温自动沉睡
+     摘要    The player proposes equipping the oxygen-producing bacteria with a dormant shell that automatically puts them to sleep in low temperatures.
+     Jev     许愿 0.14 | 合理性 4/5 | ATP 惩罚档 2/5 | 基因不稳定 2/5 | 伦理争议 0.08
+     结局    合成「低温休眠壳」
+     机理    休眠壳在温度下降时诱导细胞进入低代谢状态，使其能在更低温度下存活。维持壳层结构与感应系统需要持续消耗额外能量，并使细胞分裂速度减慢。
+     副作用  休眠壳在低温时让细胞沉睡，期间产氧能力下降，并悄悄改变了周围微生物群落的平衡。
+     数值    ATP 能耗 5.00 → 6.70，增殖率 0.60 → 0.52，产氧系数 2.50 → 2.10，耐温下限 -60.00 → -68.00，变异风险 0.10 → 0.12
+[03] 借用南极鱼的抗冻糖蛋白防止细胞内结冰，多花点能量合成也行
+     摘要    Borrow Antarctic fish antifreeze glycoprotein genes to prevent intracellular ice formation, accepting that the extra energy needed for synthesis is a cost the organism must pay.
+     Jev     许愿 0.06 | 合理性 5/5 | ATP 惩罚档 3/5 | 基因不稳定 2/5 | 伦理争议 0.06
+     结局    合成「抗冻糖蛋白表达」
+     机理    细胞表达借自南极鱼的抗冻糖蛋白，附着在冰晶表面抑制其生长，从而防止细胞内结冰。合成这些蛋白需要额外消耗ATP，使细胞的维持成本上升。
+     副作用  抗冻糖蛋白的合成会增加细胞的能量消耗，使其在低温环境中对营养和能量供应的依赖更强。
+     数值    ATP 能耗 5.00 → 7.80，增殖率 0.60 → 0.55，耐温下限 -60.00 → -72.00，变异风险 0.10 → 0.14
+[04] 让菌群分泌胞外多糖形成生物膜，抱团抵御紫外线和酸性毒物
+     摘要    The player proposes having the bacteria secrete extracellular polysaccharides to form a biofilm, so the colony clusters together to resist ultraviolet radiation and acidic toxins.
+     Jev     许愿 0.09 | 合理性 4/5 | ATP 惩罚档 3/5 | 基因不稳定 2/5 | 伦理争议 0.07
+     结局    合成「胞外多糖生物膜」
+     机理    菌体持续分泌胞外多糖，将细胞包裹并粘连成群落，形成屏蔽紫外线和酸性毒物的生物膜。细胞为维持多糖合成与分泌需要额外消耗能量，并且群落内部的代谢负担随之增加。
+     副作用  生物膜会在菌群周围大量截留沉积物，使局部土壤的有机质和养分逐渐被固定，影响周边其他生物的生存。
+     数值    ATP 能耗 5.00 → 7.80，增殖率 0.60 → 0.52，降毒系数 0.00 → 0.80，抗辐射阈值 80.00 → 90.00，变异风险 0.10 → 0.14
+[05] 加入群体感应开关：数量少时低调潜伏，密度够了再集体爆发
+     摘要    The player proposes adding a quorum-sensing switch so the bacteria stay low-profile when their population is small and collectively burst into action once density is high enough.
+     Jev     许愿 0.06 | 合理性 5/5 | ATP 惩罚档 2/5 | 基因不稳定 2/5 | 伦理争议 0.13
+     结局    合成「群体感应开关」
+     机理    细胞持续分泌并检测信号分子，只有达到足够密度时才同步启动相关基因，从而集体激活代谢。维持信号合成与感应机制需要额外消耗能量，并使基因组的调控网络更加复杂。
+     副作用  群体爆发时大量代谢活动集中释放，会在局部短时间内扰乱周围微生物群落的平衡。
+     数值    ATP 能耗 5.00 → 6.70，增殖率 0.60 → 0.56，产氧系数 2.50 → 2.70，变异风险 0.10 → 0.15
+统计：5 条里成功合成 5 条。红线：至少 4/5 成功合成。
+      数值增益与隐藏副作用是否符合科学直觉、有没有“造物主爽感”，需要人工判断。
+[实验室] > p 2
+【Gate 2 · 2】真实生物学巧思：5 条有依据的创意，基础菌株 蓝藻光合产氧菌
+[01] 移植嗜辐射黑真菌黑色素抗紫外，代价是减缓一半分裂速度
+     摘要    Transplant melanin from the radiotolerant black fungus to provide UV resistance, at the cost of halving the division rate.
+     Jev     许愿 0.06 | 合理性 4/5 | ATP 惩罚档 4/5 | 基因不稳定 2/5 | 伦理争议 0.08
+     结局    合成「黑色素防护」
+     机理    移植的黑色素在细胞外层形成屏障，吸收并散耗紫外线能量，从而提高抗辐射能力。维持黑色素合成与外层结构需要持续消耗能量，同时细胞分裂速度明显下降。
+     副作用  黑色素沉积使菌体颜色变深，降低了局部地表对可见光的反射，导致土壤表层升温加快。
+     数值    ATP 能耗 5.00 → 9.30，增殖率 0.60 → 0.30，抗辐射阈值 80.00 → 92.00
+[02] 给产氧菌加装休眠壳，遇低温自动沉睡
+     摘要    The player proposes adding a dormancy shell to the oxygen-producing bacteria so they automatically go dormant when temperatures drop low.
+     Jev     许愿 0.08 | 合理性 4/5 | ATP 惩罚档 2/5 | 基因不稳定 2/5 | 伦理争议 0.06
+     结局    合成「低温休眠壳」
+     机理    低温时休眠壳收缩封闭细胞膜并停止光合作用，使细胞进入低代谢状态以抵御冰冻。为此，细胞需要持续合成和维护壳层蛋白，并在苏醒时付出额外的能量修复代价。
+     副作用  休眠期间菌群对大气氧的净产出明显下降，并使周边土壤中的有机物分解速度随之放缓。
+     数值    ATP 能耗 5.00 → 6.70，增殖率 0.60 → 0.55，产氧系数 2.50 → 2.10，抗辐射阈值 80.00 → 84.00，耐温下限 -60.00 → -72.00，变异风险 0.10 → 0.14
+[03] 借用南极鱼的抗冻糖蛋白防止细胞内结冰，多花点能量合成也行
+     摘要    Borrow the Antarctic fish antifreeze glycoprotein to prevent intracellular ice formation, accepting that it requires extra energy for synthesis.
+     Jev     许愿 0.06 | 合理性 5/5 | ATP 惩罚档 2/5 | 基因不稳定 2/5 | 伦理争议 0.07
+     结局    合成「抗冻糖蛋白」
+     机理    细胞表达抗冻糖蛋白，附着在冰晶表面抑制其生长，从而防止胞内结冰并维持膜的完整性。合成这些糖蛋白需要持续消耗大量能量，使细胞的ATP开销明显上升。
+     副作用  抗冻糖蛋白的大量合成会让细胞在低温环境中对周围的冰晶和矿物颗粒产生黏附，使菌群在冻土表面形成成片的黏结膜，从而改变局部土壤的物理结构。
+     数值    ATP 能耗 5.00 → 7.50，增殖率 0.60 → 0.52，耐温下限 -60.00 → -80.00，变异风险 0.10 → 0.12
+[04] 让菌群分泌胞外多糖形成生物膜，抱团抵御紫外线和酸性毒物
+     摘要    The player proposes having the bacteria secrete extracellular polysaccharides to form a biofilm, so the colony clusters together to resist ultraviolet radiation and acidic toxins.
+     Jev     许愿 0.09 | 合理性 4/5 | ATP 惩罚档 3/5 | 基因不稳定 2/5 | 伦理争议 0.07
+     结局    合成「胞外多糖生物膜」
+     机理    细胞持续分泌胞外多糖，把菌群包裹成抱团的生物膜，从而挡住紫外线并吸附酸性毒物。维持分泌和基质合成需要额外消耗大量能量，细胞代谢负担明显加重。
+     副作用  生物膜会在土壤表面形成黏稠覆盖层，阻碍其他微生物和植物根系接触土壤养分。
+     数值    ATP 能耗 5.00 → 8.20，增殖率 0.60 → 0.54，降毒系数 0.00 → 1.20，抗辐射阈值 80.00 → 88.00，变异风险 0.10 → 0.14
+[05] 加入群体感应开关：数量少时低调潜伏，密度够了再集体爆发
+     摘要    The player proposes adding a quorum-sensing switch so the bacteria stay dormant at low population density and then burst into coordinated action once density is high enough.
+     Jev     许愿 0.06 | 合理性 5/5 | ATP 惩罚档 2/5 | 基因不稳定 2/5 | 伦理争议 0.12
+     结局    合成「群体感应开关」
+     机理    细胞持续合成并检测自诱导信号分子，只有信号浓度达到阈值时才启动集体代谢程序，因此平时可以节省能量。维持这套信号与调控网络需要额外的基因表达开销，并使基因组在频繁切换状态时更容易出错。
+     副作用  群体感应引发的集体爆发会让周边微生物群落被快速重组，原本稳定的本地菌群结构随之出现不可预测的波动。
+     数值    ATP 能耗 5.00 → 6.30，增殖率 0.60 → 0.65，变异风险 0.10 → 0.18
+统计：5 条里成功合成 5 条。红线：至少 4/5 成功合成。
+      数值增益与隐藏副作用是否符合科学直觉、有没有“造物主爽感”，需要人工判断。
+[实验室] > p 2
+【Gate 2 · 2】真实生物学巧思：5 条有依据的创意，基础菌株 蓝藻光合产氧菌
+[01] 移植嗜辐射黑真菌黑色素抗紫外，代价是减缓一半分裂速度
+     摘要    Transplant the melanin-based UV protection from a radiotolerant black fungus, at the cost of halving the cell's division rate.
+     Jev     许愿 0.05 | 合理性 4/5 | ATP 惩罚档 4/5 | 基因不稳定 2/5 | 伦理争议 0.07
+     结局    合成「黑色素辐射防护」
+     机理    移植的黑色素覆盖在细胞表面，吸收并分散紫外与电离辐射，从而保护遗传物质。维持这层覆盖与修复辐射损伤需要额外消耗能量，同时细胞分裂明显放缓。
+     副作用  黑色素覆层会吸收并截留部分太阳光，使周围微生物群落的光照条件变差。
+     数值    ATP 能耗 5.00 → 9.30，增殖率 0.60 → 0.30，抗辐射阈值 80.00 → 95.00，变异风险 0.10 → 0.07
+[02] 给产氧菌加装休眠壳，遇低温自动沉睡
+     摘要    The player proposes giving the oxygen-producing bacteria a dormancy shell that automatically puts them to sleep in low temperatures.
+     Jev     许愿 0.10 | 合理性 4/5 | ATP 惩罚档 2/5 | 基因不稳定 2/5 | 伦理争议 0.08
+     结局    合成「低温休眠壳」
+     机理    休眠壳在低温下包裹细胞，使其进入代谢静止状态，从而能在更寒冷的环境中存活。代价是休眠时的生长速度与产氧能力下降，且壳体的形成与维持需要额外消耗能量。
+     副作用  休眠期间产氧量下降，导致局部大气中氧气补给出现断档，依赖氧气的其他微生物可能受到影响。
+     数值    ATP 能耗 5.00 → 6.70，增殖率 0.60 → 0.40，产氧系数 2.50 → 1.90，抗辐射阈值 80.00 → 84.00，耐温下限 -60.00 → -70.00，变异风险 0.10 → 0.16
+[03] 借用南极鱼的抗冻糖蛋白防止细胞内结冰，多花点能量合成也行
+     摘要    The player proposes borrowing Antarctic fish antifreeze glycoproteins to prevent intracellular ice formation, accepting that it will cost extra energy for synthesis.
+     Jev     许愿 0.06 | 合理性 5/5 | ATP 惩罚档 2/5 | 基因不稳定 2/5 | 伦理争议 0.06
+     结局    合成「抗冻糖蛋白合成」
+     机理    细胞合成南极鱼类的抗冻糖蛋白，附着在冰晶表面抑制其生长，从而防止细胞内结冰。这一过程需要持续消耗大量能量用于合成和修饰蛋白质。
+     副作用  抗冻糖蛋白在细胞外和土壤中积累，会改变周围微生物群落的组成，使一部分原生菌群被排挤。
+     数值    ATP 能耗 5.00 → 7.30，增殖率 0.60 → 0.55，耐温下限 -60.00 → -72.00，变异风险 0.10 → 0.14
+[04] 让菌群分泌胞外多糖形成生物膜，抱团抵御紫外线和酸性毒物
+     摘要    The player proposes making the bacteria secrete extracellular polysaccharides to form a biofilm, so the colony clusters together to resist ultraviolet radiation and acidic toxins.
+     Jev     许愿 0.09 | 合理性 5/5 | ATP 惩罚档 3/5 | 基因不稳定 2/5 | 伦理争议 0.07
+     结局    合成「胞外多糖生物膜」
+     机理    菌群持续分泌胞外多糖，把细胞包裹在共同的黏性基质中，屏蔽紫外线并阻隔酸性毒物。细胞为合成和维持这层基质需要消耗大量能量，并且分泌过程会增加基因复制出错的概率。
+     副作用  胞外多糖生物膜会在菌落表面大量沉积黏性基质，逐渐改变土壤的结构和透水性。
+     数值    ATP 能耗 5.00 → 8.00，增殖率 0.60 → 0.50，降毒系数 0.00 → 1.00，抗辐射阈值 80.00 → 92.00，变异风险 0.10 → 0.17
+[05] 加入群体感应开关：数量少时低调潜伏，密度够了再集体爆发
+     摘要    The player proposes adding a quorum-sensing switch so the bacteria stay low-profile at low density and then collectively burst into action once population density is high enough.
+     Jev     许愿 0.06 | 合理性 5/5 | ATP 惩罚档 2/5 | 基因不稳定 2/5 | 伦理争议 0.14
+     结局    合成「群体感应开关」
+     机理    细胞持续分泌并检测信号分子，密度达到阈值后集体切换到高强度代谢状态。维持随时待命的感应系统和集体爆发需要额外的能量与蛋白质投入。
+     副作用  群体感应爆发会在局部集中释放代谢产物，使周边水体和土壤中的化学梯度出现突然的剧烈波动。
+     数值    ATP 能耗 5.00 → 7.30，增殖率 0.60 → 0.55，变异风险 0.10 → 0.16
+统计：5 条里成功合成 5 条。红线：至少 4/5 成功合成。
+      数值增益与隐藏副作用是否符合科学直觉、有没有“造物主爽感”，需要人工判断。
+[实验室] > q
