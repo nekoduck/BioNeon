@@ -1,18 +1,18 @@
-//! 数据契约：全游戏唯一的“接口总线”数据结构。
+//! 数据契约：全游戏唯一的“接口总线”数据结构。本文件只有定义，没有业务逻辑。
 //!
-//! 字段与《MVP 落地方案》的 Pydantic 骨架一一对应。Rust 化调整只有三处：
-//! 1. `StrainSpec` 中“由 Code + Jev + LLM 共同定型”的那组数值收拢为 [`StrainTraits`]，
-//!    基因节点增量、魔改补丁增量、菌株最终值共用同一组字段；
-//! 2. 方案里的字符串枚举（category / payload_tier / source_module 等）改为强类型 enum；
-//! 3. 为闭合阶段一物理循环补了三个字段：`PlanetSnapshot::co2_pct`（方案温室公式的
-//!    `k2 * CO2` 项需要）、`StrainTraits::soil_build_rate` / `native_suppress_rate`
-//!    （真菌造土、病毒压制本土生态的生态位需要）。
+//! 字段与策划方案里的 Pydantic 骨架逐一对应。与方案不同之处只有三点，
+//! 都来自 Python → Rust 的语言差异或方案本身的留白：
+//! 1. 方案里的字符串枚举（category / payload_tier / source_module）写成 enum；
+//! 2. `PlanetDelta` 额外携带各菌株的生物量变化：方案的 Python 版靠共享引用回读
+//!    `StrainSpec.biomass`，Rust 没有这种别名，需要一条显式的数据通路；
+//! 3. 方案只给了类型名、没给字段的结构（`StrainPatch`、`FinanceReport` 以及阶段二 / 三
+//!    的出入参），字段按方案的文字描述补齐。
 
 use serde::{Deserialize, Serialize};
 
 // ───────────────────────── MVP 规则常量 ─────────────────────────
 
-/// 1 局 = 20 回合（1 回合 = 1 年，“超代谢合成生物学”世界观）。
+/// 1 局 = 20 回合（1 回合 = 1 年）。
 pub const MVP_TOTAL_TURNS: u32 = 20;
 
 /// 20 回合内宜居指数达到该值即胜利。
@@ -23,7 +23,7 @@ pub const HABITABILITY_WIN_THRESHOLD: f64 = 80.0;
 /// 星球当前状态快照（方案中的 `PlanetState`）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanetSnapshot {
-    /// 当前回合，从 1 开始；每次 `step_turn` 后 +1。
+    /// 当前回合，从 1 开始。
     pub turn: u32,
     /// 地表均温 (°C)。
     pub temp_c: f64,
@@ -31,8 +31,6 @@ pub struct PlanetSnapshot {
     pub o2_pct: f64,
     /// 甲烷占比 (%)，强温室气体。
     pub ch4_pct: f64,
-    /// 二氧化碳占比 (%)，弱温室气体（甲烷被氧化后的产物）。
-    pub co2_pct: f64,
     /// 地表毒物 / 酸度 (0-100)。
     pub toxin_idx: f64,
     /// 辐射强度 (0-100)。
@@ -45,7 +43,24 @@ pub struct PlanetSnapshot {
     pub habitability: f64,
 }
 
-/// 单回合客观变化量：字段含义同 [`PlanetSnapshot`]，数值为“本回合后 − 本回合前”。
+impl Default for PlanetSnapshot {
+    /// 方案中 `PlanetState` 的默认值，即锈铁荒漠 (Rust-1) 的开局状态。
+    fn default() -> Self {
+        Self {
+            turn: 1,
+            temp_c: -45.0,
+            o2_pct: 0.2,
+            ch4_pct: 18.0,
+            toxin_idx: 65.0,
+            radiation_idx: 80.0,
+            soil_fertility: 5.0,
+            native_biomass: 12.0,
+            habitability: 0.0,
+        }
+    }
+}
+
+/// 单回合客观变化量：字段含义同 [`PlanetSnapshot`]，数值为“本回合后 - 本回合前”。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlanetDelta {
     /// 本变化量对应的回合（刚结算完的那一年）。
@@ -53,14 +68,13 @@ pub struct PlanetDelta {
     pub temp_c: f64,
     pub o2_pct: f64,
     pub ch4_pct: f64,
-    pub co2_pct: f64,
     pub toxin_idx: f64,
     pub radiation_idx: f64,
     pub soil_fertility: f64,
     pub native_biomass: f64,
     pub habitability: f64,
     /// 各在轨菌株的生物量变化。
-    pub strains: Vec<StrainBiomassDelta>,
+    pub strain_biomass: Vec<StrainBiomassDelta>,
 }
 
 /// 单个菌株在一个回合内的生物量变化。
@@ -73,7 +87,7 @@ pub struct StrainBiomassDelta {
 
 // ───────────────────────── 微生物 ─────────────────────────
 
-/// 微生物类别：三者承担不同生态位，不是数值换皮。
+/// 微生物类别。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StrainCategory {
@@ -81,142 +95,80 @@ pub enum StrainCategory {
     Bacteria,
     /// 土壤工程师 / 生态基建。
     Fungi,
-    /// 基因黑客 / 远程热更新（依赖宿主）。
+    /// 基因黑客 / 远程热更新。
     Virus,
 }
 
-/// 菌株的数值性状。
-///
-/// 三种用法共用这一组字段：
-/// - 菌株最终值（[`StrainSpec::traits`]，绝对值）；
-/// - 基因节点的贡献（加法增量）；
-/// - 魔改 / 突变补丁（[`StrainPatch::modifiers`]，加法增量）。
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-pub struct StrainTraits {
-    /// 代谢能耗（ATP）。超出预算会饿死。
-    pub atp_cost: f64,
-    /// 增殖率（每回合）。
-    pub growth_rate: f64,
-    /// 产氧系数：菌群铺满星球时每回合贡献的 O2 百分点。
-    pub o2_delta: f64,
-    /// 产 (+) / 耗 (−) 甲烷系数，口径同上。
-    pub ch4_delta: f64,
-    /// 降毒系数：菌群铺满星球时每回合降低的毒素指数。
-    pub toxin_clear_rate: f64,
-    /// 抗辐射阈值 (0-100)。
-    pub radiation_resist: f64,
-    /// 最低存活温度 (°C)。
-    pub temp_min: f64,
-    /// 最高存活温度 (°C)。
-    pub temp_max: f64,
-    /// 变异风险 (0-1)。
-    pub mutation_risk: f64,
-    /// 造土系数：菌群铺满星球时每回合提升的土壤肥力。
-    pub soil_build_rate: f64,
-    /// 压制本土生物系数：菌群铺满星球时每回合削减的本土生物量。
-    pub native_suppress_rate: f64,
-}
-
-impl StrainTraits {
-    /// 全零增量，供基因表 / 补丁用 `..StrainTraits::ZERO` 书写。
-    pub const ZERO: Self = Self {
-        atp_cost: 0.0,
-        growth_rate: 0.0,
-        o2_delta: 0.0,
-        ch4_delta: 0.0,
-        toxin_clear_rate: 0.0,
-        radiation_resist: 0.0,
-        temp_min: 0.0,
-        temp_max: 0.0,
-        mutation_risk: 0.0,
-        soil_build_rate: 0.0,
-        native_suppress_rate: 0.0,
-    };
-
-    /// 逐字段相加（基础值 + 基因增量 + 补丁增量）。
-    pub fn plus(&self, delta: &Self) -> Self {
-        Self {
-            atp_cost: self.atp_cost + delta.atp_cost,
-            growth_rate: self.growth_rate + delta.growth_rate,
-            o2_delta: self.o2_delta + delta.o2_delta,
-            ch4_delta: self.ch4_delta + delta.ch4_delta,
-            toxin_clear_rate: self.toxin_clear_rate + delta.toxin_clear_rate,
-            radiation_resist: self.radiation_resist + delta.radiation_resist,
-            temp_min: self.temp_min + delta.temp_min,
-            temp_max: self.temp_max + delta.temp_max,
-            mutation_risk: self.mutation_risk + delta.mutation_risk,
-            soil_build_rate: self.soil_build_rate + delta.soil_build_rate,
-            native_suppress_rate: self.native_suppress_rate + delta.native_suppress_rate,
-        }
-    }
-
-    /// 值域钳制（等价于方案里 Pydantic 的字段约束）：任何来源的数值落盘前都过这一关。
-    pub fn clamped(&self) -> Self {
-        let temp_min = bound(self.temp_min, -150.0, 150.0);
-        Self {
-            atp_cost: bound(self.atp_cost, 0.0, 40.0),
-            growth_rate: bound(self.growth_rate, 0.0, 3.0),
-            o2_delta: bound(self.o2_delta, -20.0, 20.0),
-            ch4_delta: bound(self.ch4_delta, -20.0, 20.0),
-            toxin_clear_rate: bound(self.toxin_clear_rate, -30.0, 30.0),
-            radiation_resist: bound(self.radiation_resist, 0.0, 100.0),
-            temp_min,
-            temp_max: bound(self.temp_max, temp_min, 150.0),
-            mutation_risk: bound(self.mutation_risk, 0.0, 1.0),
-            soil_build_rate: bound(self.soil_build_rate, -30.0, 30.0),
-            native_suppress_rate: bound(self.native_suppress_rate, -30.0, 30.0),
-        }
-    }
-}
-
-/// 不会 panic 的区间钳制；NaN 归到下界。
-fn bound(value: f64, lo: f64, hi: f64) -> f64 {
-    if value.is_nan() {
-        lo
-    } else {
-        value.max(lo).min(hi)
-    }
-}
-
-/// 标准微生物数据结构。
+/// 标准微生物数据结构（方案中的 `StrainSpec`，字段一致）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StrainSpec {
     pub id: String,
     pub name: String,
     pub category: StrainCategory,
-    /// 已选基础基因节点 ID。
+    /// 已选基础基因 ID。
     pub preset_genes: Vec<String>,
-    /// 玩家自由文本魔改描述（阶段二使用）。
+    /// 玩家自由文本魔改描述。
     pub custom_mod_text: String,
-    /// 由 Code（基础值）+ Jev（评估惩罚）+ LLM（结构化补丁）共同定型的数值。
-    pub traits: StrainTraits,
-    /// 当前在星球上的存量。
+    // 以下由 Code（基础值）+ Jev（评估惩罚）+ LLM（结构化补丁）共同定型
+    /// 代谢能耗（过高会饿死）。
+    pub atp_cost: f64,
+    /// 增殖率。
+    pub growth_rate: f64,
+    /// 产氧系数。
+    pub o2_delta: f64,
+    /// 产 / 耗甲烷系数。
+    pub ch4_delta: f64,
+    /// 降毒系数。
+    pub toxin_clear_rate: f64,
+    /// 抗辐射阈值 (0-100)。
+    pub radiation_resist: f64,
+    /// 最低存活温度。
+    pub temp_min: f64,
+    /// 最高存活温度。
+    pub temp_max: f64,
+    /// 变异风险 (0-1)。
+    pub mutation_risk: f64,
+    /// 当前在星球的存量。
     pub biomass: f64,
 }
 
-/// 基因魔改 / 突变补丁：对目标菌株性状的加法修正，由 Code 钳制后生效。
+/// 补丁的属性修正：对 [`StrainSpec`] 同名数值字段的加法增量。
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+pub struct StrainModifiers {
+    pub atp_cost: f64,
+    pub growth_rate: f64,
+    pub o2_delta: f64,
+    pub ch4_delta: f64,
+    pub toxin_clear_rate: f64,
+    pub radiation_resist: f64,
+    pub temp_min: f64,
+    pub temp_max: f64,
+    pub mutation_risk: f64,
+}
+
+/// 基因魔改补丁：性状名、机制简述、属性修正、1 个隐藏生态副作用。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StrainPatch {
     pub target_strain_id: String,
-    /// 性状的科幻命名。
-    pub name_zh: String,
+    /// 性状的科学命名。
+    pub trait_name_zh: String,
     /// 机制简述。
     pub mechanism_zh: String,
     /// 隐藏生态副作用。
     pub hidden_side_effect_zh: String,
     /// 给 AI 上下文用的英文事实。
     pub fact_en: String,
-    /// 性状修正（加法增量）。
-    pub modifiers: StrainTraits,
+    /// 属性修正。
+    pub modifiers: StrainModifiers,
 }
 
 /// 火箭载荷等级。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PayloadTier {
-    /// 小型廉价探测器：载荷小、降落精度差。
+    /// 小型廉价探针：便宜但易损。
     Probe,
-    /// 重型生态方舟：昂贵，自带营养基质，落地存活率高。
+    /// 重型生态方舟：贵，自带营养基质。
     Ark,
 }
 
@@ -243,13 +195,13 @@ pub struct WorldEvent {
     pub fact_en: String,
     /// 中文展示文案（给玩家看）。
     pub display_zh: String,
-    /// 记忆权重 (0-1)，供长期记忆裁剪使用。
+    /// 记忆权重 (0-1)。
     pub memory_weight: f64,
 }
 
 // ───────────────────────── 地球 ─────────────────────────
 
-/// 地球端状态快照（方案中的 `EarthState`）。
+/// 地球端状态快照（方案中的 `EarthState`，字段一致）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EarthSnapshot {
     /// 现金（百万美元）。
@@ -271,7 +223,7 @@ pub struct EarthSnapshot {
 }
 
 impl Default for EarthSnapshot {
-    /// MVP 开局值（方案中 `EarthState` 的默认值）。
+    /// 方案中 `EarthState` 的默认值。
     fn default() -> Self {
         Self {
             cash_musd: 500.0,
@@ -312,14 +264,12 @@ pub struct FinanceReport {
 
 // ───────────────────────── 总账本 ─────────────────────────
 
-/// 单一事实来源：星球 + 菌株 + 地球 + 事件账本 + 核心记忆。
+/// 单一事实来源（方案中的 `WorldLedger`，字段一致）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WorldLedger {
     pub planet: PlanetSnapshot,
     pub strains: Vec<StrainSpec>,
     pub earth: EarthSnapshot,
-    /// 只追加的事件账本。
-    pub events: Vec<WorldEvent>,
     /// 经 Jev 筛选留存的核心历史记忆。
     pub pinned_memories: Vec<String>,
 }

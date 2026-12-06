@@ -1,525 +1,764 @@
-//! [Gate 1 验收台] 阶段一独立人工体验测试台：终端里的「锈铁荒漠」生态沙盒。
+//! [Gate 1 验收台] 阶段一独立人工体验测试台：零 AI、零资金限制、火箭免费无限发射。
 //!
-//! 只通过契约接口 `contracts::IEcoSimEngine`（`Box<dyn IEcoSimEngine>`）驱动仿真，
-//! 顺带验证接口本身足以支撑一局游玩。零 AI、零资金限制、火箭免费无限发射。
-//!
-//! 运行：`cargo run -p play_eco_sim [-- <seed>]`
+//! 引擎只通过 `dyn IEcoSimEngine` 的四个接口方法驱动；
+//! 菌群存量从 `PlanetDelta::strain_biomass` 读回，着陆结果从事件里读回。
 
-use std::io::{self, BufRead, Write};
+use std::io::{self, BufRead, IsTerminal, Write};
 
 use contracts::{
     HABITABILITY_WIN_THRESHOLD, IEcoSimEngine, MVP_TOTAL_TURNS, PayloadTier, PlanetDelta,
-    PlanetSnapshot, StrainCategory, StrainPatch, StrainSpec, StrainTraits, WorldEvent,
+    PlanetSnapshot, StrainCategory, StrainModifiers, StrainPatch, StrainSpec, WorldEvent,
 };
-use eco_sim::{
-    ATP_BUDGET, EcoSimEngine, GENE_TABLE, HABITABLE_O2_PCT, HABITABLE_TEMP_C, RADIATION_SAFE_IDX,
-    SOIL_ARABLE, TOXIN_SAFE_IDX, assemble_strain, chassis, genes_of,
-};
+use eco_sim::{EcoSimEngine, genes, script};
 
 const DEFAULT_SEED: u64 = 42;
 const MAX_LAUNCHES_PER_COMMAND: u32 = 20;
-const BAR_WIDTH: usize = 20;
+const CHART_ROWS: usize = 5;
+const DEMO_PATCH_NAME: &str = "低温休眠壳";
 
-/// `(类别, 命令代号, 中文名)`。
-const CATEGORIES: [(StrainCategory, &str, &str); 3] = [
-    (StrainCategory::Bacteria, "b", "细菌"),
-    (StrainCategory::Fungi, "f", "真菌"),
-    (StrainCategory::Virus, "v", "病毒"),
-];
-
-fn main() {
-    let seed = std::env::args()
-        .nth(1)
-        .and_then(|arg| arg.parse().ok())
-        .unwrap_or(DEFAULT_SEED);
-    let mut session = Session::new(seed);
-
-    println!("《创世菌株》阶段一验收台 · 锈铁荒漠 (Rust-1) 生态沙盒");
-    println!(
-        "零 AI、零资金限制、火箭免费无限发射。目标：{MVP_TOTAL_TURNS} 年内宜居度 ≥ {HABITABILITY_WIN_THRESHOLD:.0}。"
-    );
-    print_help();
-    session.print_status();
-
-    let stdin = io::stdin();
-    let mut line = String::new();
-    loop {
-        if session.finished() {
-            print!("\n[已终局] > ");
-        } else {
-            print!("\n[第 {} 年] > ", session.planet.turn);
-        }
-        let _ = io::stdout().flush();
-
-        line.clear();
-        match stdin.lock().read_line(&mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let args: Vec<&str> = line.split_whitespace().collect();
-        match args.as_slice() {
-            [] => session.advance(1),
-            ["t", years] => match years.parse::<u32>() {
-                Ok(years) if years > 0 => session.advance(years),
-                _ => println!("用法：t <年数>"),
-            },
-            ["g"] => print_genes(),
-            ["n", category, gene_numbers @ ..] => session.design(category, gene_numbers),
-            ["l", launch_args @ ..] => session.launch(launch_args),
-            ["x", design] => session.queue_patch(design),
-            ["s"] => session.print_status(),
-            ["h"] => session.print_history(),
-            ["r"] => session.reset(session.seed),
-            ["r", seed] => match seed.parse::<u64>() {
-                Ok(seed) => session.reset(seed),
-                Err(_) => println!("用法：r [seed]"),
-            },
-            ["?"] => print_help(),
-            ["q"] => break,
-            _ => println!("未知命令，输入 ? 查看帮助。"),
-        }
-    }
+/// 预设脚本：一串和手动输入完全相同的命令。
+struct Preset {
+    name: &'static str,
+    expect: &'static str,
+    commands: &'static [&'static str],
 }
 
-/// 历史曲线表的一行。
-struct HistoryRow {
+const PRESETS: [Preset; 4] = [
+    Preset {
+        name: "盲目造氧流",
+        expect: "只发产氧菌：氧气烧光甲烷，星球冻成冰球",
+        commands: &["n b 1", "l 1 a 3", "t 20", "h", "c"],
+    },
+    Preset {
+        name: "稳健先升温流",
+        expect: "先用产甲烷菌升温融冰，温度达标后再造氧",
+        commands: &[
+            "n b 2 3", "n b 1", "l 1 a", "t 6", "l 2 a", "t 14", "h", "c",
+        ],
+    },
+    Preset {
+        name: "病毒劫持本土菌流",
+        expect: "病毒压制并改写本土菌，真菌改土降毒，全程不用细菌",
+        commands: &[
+            "n v 1 3", "n f 1 2", "n v 2", "l 1 a", "t 2", "l 2 a", "t 4", "l 3 a", "t 14", "h",
+            "c",
+        ],
+    },
+    Preset {
+        name: "全能神菌",
+        expect: "高抗辐射 + 极寒存活 + 极速繁殖 + 高产氧：ATP 超支饿死",
+        commands: &["n b 1 4 5 6", "l 1 a", "t 3", "h"],
+    },
+];
+
+/// 玩家组装的一个菌株设计，以及它在星球上的存量。
+struct Design {
+    spec: StrainSpec,
+    /// 在轨菌量，从每年的 `PlanetDelta::strain_biomass` 读回。
+    stock: f64,
+    launched: bool,
+    /// 已发射、还没经过一次结算。
+    awaiting_landing: bool,
+    patched: bool,
+}
+
+/// 一年结算后的记录；第 0 条是开局。
+struct YearRecord {
+    year: u32,
     planet: PlanetSnapshot,
-    strain_biomass: f64,
+    strain_total: f64,
 }
 
 struct Session {
     engine: Box<dyn IEcoSimEngine>,
     seed: u64,
     planet: PlanetSnapshot,
-    /// 第 0 行是开局状态，之后每结算一年追加一行。
-    history: Vec<HistoryRow>,
-    /// 已组装的菌株设计；重开时保留，方便用同一套操作复现。
-    designs: Vec<StrainSpec>,
-    /// 等待随下一次结算注入的外部补丁。
+    designs: Vec<Design>,
     queued_patches: Vec<StrainPatch>,
+    history: Vec<YearRecord>,
+    won_at: Option<u32>,
 }
 
 impl Session {
     fn new(seed: u64) -> Self {
         let mut engine: Box<dyn IEcoSimEngine> = Box::new(EcoSimEngine::default());
         let planet = engine.init_planet(seed);
-        let history = vec![HistoryRow {
-            planet: planet.clone(),
-            strain_biomass: 0.0,
-        }];
         Self {
             engine,
             seed,
+            history: vec![YearRecord {
+                year: 0,
+                planet: planet.clone(),
+                strain_total: 0.0,
+            }],
             planet,
-            history,
             designs: Vec::new(),
             queued_patches: Vec::new(),
+            won_at: None,
         }
     }
 
-    fn reset(&mut self, seed: u64) {
-        self.seed = seed;
-        self.planet = self.engine.init_planet(seed);
-        self.history = vec![HistoryRow {
-            planet: self.planet.clone(),
-            strain_biomass: 0.0,
-        }];
-        self.queued_patches.clear();
-        println!("已重开（seed {seed}），菌株设计库保留。");
-        self.print_status();
-    }
-
-    fn finished(&self) -> bool {
+    fn game_over(&self) -> bool {
         self.planet.turn > MVP_TOTAL_TURNS
     }
 
-    /// 推进若干年：每年一次 `step_turn`。
-    fn advance(&mut self, years: u32) {
-        for _ in 0..years {
-            if self.finished() {
-                println!("本局 {MVP_TOTAL_TURNS} 年已结束。输入 h 看全程曲线，r 重开。");
-                return;
-            }
-            let patches = std::mem::take(&mut self.queued_patches);
-            let (planet, delta, events) = self.engine.step_turn(&patches);
-            self.planet = planet;
-            let strain_biomass: f64 = self.engine.strains().iter().map(|s| s.biomass).sum();
-            self.history.push(HistoryRow {
-                planet: self.planet.clone(),
-                strain_biomass,
-            });
-            self.print_turn_report(&delta, &events);
-            if self.finished() {
-                self.print_verdict();
-            }
+    fn prompt(&self) -> String {
+        if self.game_over() {
+            "[已结束] >".to_owned()
+        } else {
+            format!("[第 {} 年] >", self.planet.turn)
         }
     }
 
-    /// 勾选预设基因组装菌株，并调用 `validate_strain_budget` 校验 ATP 预算。
-    fn design(&mut self, category: &str, gene_numbers: &[&str]) {
-        let Some(category) = parse_category(category) else {
-            println!("类别代号：b=细菌 f=真菌 v=病毒。例：n b 1 5");
+    /// 执行一条命令；返回 `false` 表示退出。
+    fn execute(&mut self, line: &str) -> bool {
+        let mut words = line.split_whitespace();
+        let Some(command) = words.next() else {
+            self.advance(1);
+            return true;
+        };
+        let args: Vec<&str> = words.collect();
+        match command {
+            "q" | "quit" | "exit" => return false,
+            "?" | "help" => print_help(),
+            "g" => print_genes(),
+            "n" => self.new_design(&args),
+            "l" => self.launch(&args),
+            "x" => self.queue_patch(&args),
+            "t" => match args.first().map(|text| text.parse::<u32>()) {
+                None => self.advance(1),
+                Some(Ok(years)) if years >= 1 => self.advance(years),
+                Some(_) => println!("用法：t <年数>，例：t 5"),
+            },
+            "s" => self.print_status(),
+            "h" => self.print_history(),
+            "c" => self.print_curves(),
+            "p" => self.run_preset(&args),
+            "r" => self.restart(&args),
+            other => println!("未知命令：{other}（输入 ? 查看帮助）"),
+        }
+        true
+    }
+
+    /// 把 1 起始的设计序号解析成下标。
+    fn design_index(&self, arg: Option<&&str>) -> Option<usize> {
+        let number = arg?.parse::<usize>().ok()?;
+        (1..=self.designs.len())
+            .contains(&number)
+            .then(|| number - 1)
+    }
+
+    fn new_design(&mut self, args: &[&str]) {
+        let Some(category) = args.first().and_then(|letter| parse_category(letter)) else {
+            println!("用法：n <b|f|v> <基因序号...>（b 细菌 / f 真菌 / v 病毒），例：n b 2 3");
             return;
         };
-        let catalog: Vec<_> = genes_of(category).collect();
-        let mut gene_ids = Vec::new();
-        for raw in gene_numbers {
-            let picked = raw.parse::<usize>().ok().and_then(|n| n.checked_sub(1));
-            match picked.and_then(|index| catalog.get(index)) {
-                Some(gene) => gene_ids.push(gene.id),
-                None => {
-                    println!(
-                        "无效的基因序号「{raw}」：该类别可选 1 ~ {}（输入 g 查看）。",
-                        catalog.len()
-                    );
+        let catalog = genes::genes_of(category);
+        let mut picked = Vec::new();
+        for arg in &args[1..] {
+            match arg.parse::<usize>() {
+                Ok(number) if (1..=catalog.len()).contains(&number) => {
+                    picked.push(catalog[number - 1]);
+                }
+                _ => {
+                    println!("基因序号要在 1~{} 之间：{arg}", catalog.len());
                     return;
                 }
             }
         }
-        let serial = self.designs.len() + 1;
-        let id = format!("S{serial}");
-        let name = format!("{}-{serial}", category_zh(category));
-        match assemble_strain(&id, &name, category, &gene_ids) {
-            Ok(strain) => {
-                let budget = self.engine.validate_strain_budget(&strain);
-                println!("已加入设计库：");
-                print_design(serial, &strain, budget);
-                self.designs.push(strain);
-            }
-            Err(reason) => println!("组装失败：{reason}"),
-        }
-    }
-
-    /// 免费发射：调用 `deploy_strain`。着陆结果随下一次结算的事件公布。
-    fn launch(&mut self, args: &[&str]) {
-        let Some(strain) = args.first().and_then(|raw| self.design_at(raw)).cloned() else {
-            println!("用法：l <设计序号> [p|a] [次数]（先用 n 组装菌株）");
+        if picked.is_empty() {
+            println!("至少选 1 个基因，例：n b 2 3（输入 g 查看基因表）");
             return;
-        };
-        let tier = match args.get(1).copied() {
-            None | Some("a") => PayloadTier::Ark,
-            Some("p") => PayloadTier::Probe,
-            Some(_) => {
-                println!("载荷等级：p=探针 a=方舟");
+        }
+
+        let number = self.designs.len() + 1;
+        let id = format!("strain-{number}");
+        let gene_names: Vec<&str> = picked.iter().map(|gene| gene.name_zh).collect();
+        let name = format!(
+            "{}·{}",
+            genes::chassis(category).name_zh,
+            gene_names.join("+")
+        );
+        let gene_ids: Vec<&str> = picked.iter().map(|gene| gene.id).collect();
+        let spec = match genes::assemble_strain(&id, &name, category, &gene_ids) {
+            Ok(spec) => spec,
+            Err(reason) => {
+                println!("组装失败：{reason}");
                 return;
             }
         };
-        let count = match args.get(2).map(|raw| raw.parse::<u32>()) {
+
+        let (viable, overload) = self.engine.validate_strain_budget(&spec);
+        println!("设计 #{number}：{name}");
+        println!(
+            "  能力：{} | 增殖率 {:.2} | 抗辐射 {:.0} | 耐温 {:.0}~{:.0}°C | 变异风险 {:.2}",
+            abilities_zh(&spec),
+            spec.growth_rate,
+            spec.radiation_resist,
+            spec.temp_min,
+            spec.temp_max,
+            spec.mutation_risk
+        );
+        if viable {
+            println!(
+                "  ATP 能耗 {:.1} / 预算 {:.0}：收支平衡，可存活",
+                spec.atp_cost,
+                script::ATP_BUDGET
+            );
+        } else {
+            println!(
+                "  ATP 能耗 {:.1} / 预算 {:.0}：超支 {:.0}%，落地后会在 1~2 年内饿死（仍可发射）",
+                spec.atp_cost,
+                script::ATP_BUDGET,
+                overload * 100.0
+            );
+        }
+        self.designs.push(Design {
+            spec,
+            stock: 0.0,
+            launched: false,
+            awaiting_landing: false,
+            patched: false,
+        });
+    }
+
+    fn launch(&mut self, args: &[&str]) {
+        if self.game_over() {
+            println!("本局 {MVP_TOTAL_TURNS} 年已结束，输入 r 重开。");
+            return;
+        }
+        let Some(index) = self.design_index(args.first()) else {
+            println!("用法：l <设计#> [p|a] [次数]，例：l 1 a 3（先用 n 组装设计）");
+            return;
+        };
+        let (tier, tier_zh) = match args.get(1).copied() {
+            None | Some("a") => (PayloadTier::Ark, "方舟"),
+            Some("p") => (PayloadTier::Probe, "探针"),
+            Some(other) => {
+                println!("载荷只能是 p（探针）或 a（方舟）：{other}");
+                return;
+            }
+        };
+        let count = match args.get(2).map(|text| text.parse::<u32>()) {
             None => 1,
             Some(Ok(count)) if (1..=MAX_LAUNCHES_PER_COMMAND).contains(&count) => count,
             Some(_) => {
-                println!("发射次数需为 1 ~ {MAX_LAUNCHES_PER_COMMAND}。");
+                println!("次数要在 1~{MAX_LAUNCHES_PER_COMMAND} 之间");
                 return;
             }
         };
+
+        let design = &mut self.designs[index];
         for _ in 0..count {
-            self.engine.deploy_strain(strain.clone(), tier);
+            self.engine.deploy_strain(design.spec.clone(), tier);
         }
-        let vehicle = match tier {
-            PayloadTier::Probe => "探针",
-            PayloadTier::Ark => "方舟",
-        };
+        design.launched = true;
+        design.awaiting_landing = true;
         println!(
-            "已发射 {count} 艘{vehicle}，搭载 {}「{}」。着陆结果随下一次结算公布。",
-            strain.id, strain.name
+            "已发射 {tier_zh} ×{count} → 设计 #{}（{}）；着陆结果随下一年战报公布",
+            index + 1,
+            design.spec.name
         );
     }
 
-    /// 排队一个硬编码的外部补丁，下一次结算时经 `step_turn(external_patches)` 注入。
-    fn queue_patch(&mut self, raw: &str) {
-        let Some(design) = self.design_at(raw) else {
-            println!("用法：x <设计序号>");
+    fn queue_patch(&mut self, args: &[&str]) {
+        let Some(index) = self.design_index(args.first()) else {
+            println!("用法：x <设计#>，例：x 1");
             return;
         };
-        let patch = demo_patch(&design.id);
-        println!(
-            "已为 {}「{}」排队补丁「{}」：{}（副作用：{}）。下一次结算时生效。",
-            design.id, design.name, patch.name_zh, patch.mechanism_zh, patch.hidden_side_effect_zh
-        );
-        self.queued_patches.push(patch);
-    }
-
-    fn design_at(&self, raw: &str) -> Option<&StrainSpec> {
-        let index = raw.parse::<usize>().ok()?.checked_sub(1)?;
-        self.designs.get(index)
-    }
-
-    fn print_status(&self) {
-        let p = &self.planet;
-        println!();
-        if self.finished() {
-            println!("── 终局 · 锈铁荒漠 Rust-1（seed {}）──", self.seed);
-        } else {
+        let design = &mut self.designs[index];
+        if design.stock <= 0.0 {
             println!(
-                "── 第 {} 年初 · 锈铁荒漠 Rust-1（seed {}）──",
-                p.turn, self.seed
+                "设计 #{} 目前不在轨：补丁只能打给已着陆且存活的菌株（先发射并推进一年）",
+                index + 1
             );
+            return;
         }
+        self.queued_patches.push(demo_patch(&design.spec.id));
+        design.patched = true;
         println!(
-            "  温度 {:>7.2} °C   目标 {:.0} ~ {:.0}",
-            p.temp_c, HABITABLE_TEMP_C.0, HABITABLE_TEMP_C.1
+            "已排队补丁「{DEMO_PATCH_NAME}」→ 设计 #{}（{}）：耐温下限再降 15°C，ATP +1.0，增殖率 -0.05；\
+             下一年结算时经 step_turn(external_patches) 生效",
+            index + 1,
+            design.spec.name
         );
-        println!(
-            "  氧气 {:>7.2} %    目标 {:.0} ~ {:.0}",
-            p.o2_pct, HABITABLE_O2_PCT.0, HABITABLE_O2_PCT.1
-        );
-        println!("  甲烷 {:>7.2} %    CO2 {:.2} %", p.ch4_pct, p.co2_pct);
-        println!(
-            "  毒素 {:>7.1}      目标 ≤ {TOXIN_SAFE_IDX:.0}",
-            p.toxin_idx
-        );
-        println!(
-            "  辐射 {:>7.1}      目标 ≤ {RADIATION_SAFE_IDX:.0}",
-            p.radiation_idx
-        );
-        println!(
-            "  土壤 {:>7.1}      目标 ≥ {SOIL_ARABLE:.0}",
-            p.soil_fertility
-        );
-        println!("  本土生物量 {:.1}", p.native_biomass);
-        println!(
-            "  宜居度 [{}] {:.1} / {HABITABILITY_WIN_THRESHOLD:.0}",
-            bar(p.habitability, 100.0),
-            p.habitability
-        );
-        self.print_colonies(None);
-        if self.designs.is_empty() {
-            println!("  设计库：（空，用 n 组装菌株）");
-        } else {
-            println!("  设计库：");
-            for (index, strain) in self.designs.iter().enumerate() {
-                print_design(
-                    index + 1,
-                    strain,
-                    self.engine.validate_strain_budget(strain),
-                );
+    }
+
+    fn advance(&mut self, years: u32) {
+        for _ in 0..years {
+            if self.game_over() {
+                println!("本局 {MVP_TOTAL_TURNS} 年已结束：输入 h / c 复盘，r 重开。");
+                return;
+            }
+            let patches = std::mem::take(&mut self.queued_patches);
+            let (planet, delta, events) = self
+                .engine
+                .step_turn((!patches.is_empty()).then_some(patches));
+            self.record_year(planet, &delta, &events);
+        }
+    }
+
+    fn record_year(&mut self, planet: PlanetSnapshot, delta: &PlanetDelta, events: &[WorldEvent]) {
+        for design in &mut self.designs {
+            design.awaiting_landing = false;
+        }
+        for change in &delta.strain_biomass {
+            if let Some(design) = self
+                .designs
+                .iter_mut()
+                .find(|design| design.spec.id == change.strain_id)
+            {
+                design.stock = change.after;
             }
         }
-    }
+        self.print_year_report(&planet, delta, events);
+        self.history.push(YearRecord {
+            year: delta.turn,
+            planet: planet.clone(),
+            strain_total: delta
+                .strain_biomass
+                .iter()
+                .fold(0.0, |total, change| total + change.after),
+        });
+        self.planet = planet;
 
-    fn print_colonies(&self, delta: Option<&PlanetDelta>) {
-        let colonies = self.engine.strains();
-        if colonies.is_empty() {
-            println!("  在轨菌群：（无）");
-            return;
-        }
-        println!("  在轨菌群：");
-        for colony in colonies {
-            let change = delta
-                .and_then(|d| d.strains.iter().find(|s| s.strain_id == colony.id))
-                .map(|s| format!(" ({:+.2})", s.after - s.before))
-                .unwrap_or_default();
-            let state = if colony.biomass > 0.0 {
-                ""
-            } else {
-                "  已灭绝"
-            };
+        if self.won_at.is_none() && self.planet.habitability >= HABITABILITY_WIN_THRESHOLD {
+            self.won_at = Some(delta.turn);
             println!(
-                "    {}「{}」[{}] 生物量 {:.2}{change}{state}",
-                colony.id,
-                colony.name,
-                category_zh(colony.category),
-                colony.biomass
+                "  ★ 胜利：第 {} 年宜居指数达到 {:.0}（胜利线 {HABITABILITY_WIN_THRESHOLD:.0}）。\
+                 可以继续推进到第 {MVP_TOTAL_TURNS} 年，或输入 r 重开。",
+                delta.turn, self.planet.habitability
             );
         }
+        if self.game_over() {
+            self.print_verdict();
+        }
     }
 
-    fn print_turn_report(&self, delta: &PlanetDelta, events: &[WorldEvent]) {
-        let p = &self.planet;
-        println!();
-        println!("══ 第 {} 年结算 ══", delta.turn);
+    fn print_year_report(
+        &self,
+        planet: &PlanetSnapshot,
+        delta: &PlanetDelta,
+        events: &[WorldEvent],
+    ) {
         println!(
-            "  温度 {:.2} °C ({:+.2})   氧气 {:.2} % ({:+.2})   甲烷 {:.2} % ({:+.2})   CO2 {:.2} % ({:+.2})",
-            p.temp_c,
+            "【第 {:>2} 年】温度 {:.1}°C ({:+.1}) | 氧气 {:.1}% ({:+.1}) | 甲烷 {:.1}% ({:+.1}) | \
+             毒素 {:.0} | 辐射 {:.0} | 土壤 {:.0} | 本土 {:.0} | 宜居 {:.0}",
+            delta.turn,
+            planet.temp_c,
             delta.temp_c,
-            p.o2_pct,
+            planet.o2_pct,
             delta.o2_pct,
-            p.ch4_pct,
+            planet.ch4_pct,
             delta.ch4_pct,
-            p.co2_pct,
-            delta.co2_pct
+            planet.toxin_idx,
+            planet.radiation_idx,
+            planet.soil_fertility,
+            planet.native_biomass,
+            planet.habitability
         );
-        println!(
-            "  毒素 {:.1} ({:+.1})   辐射 {:.1} ({:+.1})   土壤 {:.1} ({:+.1})   本土生物量 {:.1} ({:+.1})",
-            p.toxin_idx,
-            delta.toxin_idx,
-            p.radiation_idx,
-            delta.radiation_idx,
-            p.soil_fertility,
-            delta.soil_fertility,
-            p.native_biomass,
-            delta.native_biomass
-        );
-        println!(
-            "  宜居度 [{}] {:.1} ({:+.1})",
-            bar(p.habitability, 100.0),
-            p.habitability,
-            delta.habitability
-        );
-        self.print_colonies(Some(delta));
-        if !events.is_empty() {
-            println!("  事件：");
-            for event in events {
-                println!("    · {}", event.display_zh);
-            }
+        if !delta.strain_biomass.is_empty() {
+            let stocks: Vec<String> = delta
+                .strain_biomass
+                .iter()
+                .map(|change| {
+                    format!(
+                        "{} {:.1}→{:.1}",
+                        self.design_label(&change.strain_id),
+                        change.before,
+                        change.after
+                    )
+                })
+                .collect();
+            println!("    菌群存量：{}", stocks.join("；"));
+        }
+        for event in events {
+            println!("    ▸ {}", event.display_zh);
         }
     }
 
-    /// 全程曲线表：一行一年，死因从数值变化里直接读出来。
-    fn print_history(&self) {
-        println!();
-        // 表头按终端显示宽度手工对齐（一个汉字占两列）。
-        println!(" 年     温度     O2%    CH4%    CO2%   毒素   辐射   土壤   本土    菌群   宜居");
-        for row in &self.history {
-            let p = &row.planet;
-            println!(
-                "{:>3} {:>8.1} {:>7.2} {:>7.2} {:>7.2} {:>6.1} {:>6.1} {:>6.1} {:>6.1} {:>7.1} {:>6.1}",
-                p.turn - 1,
-                p.temp_c,
-                p.o2_pct,
-                p.ch4_pct,
-                p.co2_pct,
-                p.toxin_idx,
-                p.radiation_idx,
-                p.soil_fertility,
-                p.native_biomass,
-                row.strain_biomass,
-                p.habitability
-            );
-        }
-        println!("（年 = 已结算年数；温度 °C；菌群 = 全部在轨菌株生物量合计）");
+    /// 菌株在战报里的短标签：`#设计序号`。
+    fn design_label(&self, strain_id: &str) -> String {
+        self.designs
+            .iter()
+            .position(|design| design.spec.id == strain_id)
+            .map_or_else(|| strain_id.to_owned(), |index| format!("#{}", index + 1))
     }
 
     fn print_verdict(&self) {
         let best = self
             .history
             .iter()
-            .map(|row| row.planet.habitability)
+            .map(|record| record.planet.habitability)
             .fold(0.0, f64::max);
-        println!();
-        if best >= HABITABILITY_WIN_THRESHOLD {
-            println!("★ 终局：{MVP_TOTAL_TURNS} 年内宜居度最高达到 {best:.1}，达成宜居胜利。");
+        let last = self.planet.habitability;
+        println!("══ {MVP_TOTAL_TURNS} 年期满 ══");
+        match self.won_at {
+            Some(year) => println!(
+                "  结局：改造成功。第 {year} 年越过胜利线 {HABITABILITY_WIN_THRESHOLD:.0}，最终宜居指数 {last:.0}。"
+            ),
+            None if self.planet.temp_c <= script::ICEBALL_TEMP_C => println!(
+                "  结局：冰球。地表均温 {:.1}°C，最终宜居指数 {last:.0}\
+                 （最高到过 {best:.0}，胜利线 {HABITABILITY_WIN_THRESHOLD:.0}）。",
+                self.planet.temp_c
+            ),
+            None => println!(
+                "  结局：改造未完成。最终宜居指数 {last:.0}\
+                 （最高到过 {best:.0}，胜利线 {HABITABILITY_WIN_THRESHOLD:.0}）。"
+            ),
+        }
+        println!(
+            "  输入 h / c 复盘，r 重开，p <1-{}> 跑预设脚本。",
+            PRESETS.len()
+        );
+    }
+
+    fn print_status(&self) {
+        let planet = &self.planet;
+        if self.game_over() {
+            println!(
+                "━━ 锈铁荒漠 Rust-1 · {MVP_TOTAL_TURNS} 年已结束 · 种子 {} ━━",
+                self.seed
+            );
         } else {
             println!(
-                "✗ 终局：{MVP_TOTAL_TURNS} 年内宜居度最高 {best:.1}，未达 {HABITABILITY_WIN_THRESHOLD:.0}。"
+                "━━ 锈铁荒漠 Rust-1 · 第 {} 年初（共 {MVP_TOTAL_TURNS} 年）· 种子 {} ━━",
+                planet.turn, self.seed
             );
         }
-        println!("  输入 h 看全程曲线，r 重开（设计库保留），q 退出。");
+        println!(
+            "  地表均温 {:.1}°C | 氧气 {:.1}% | 甲烷 {:.1}% | 本土菌群 {:.0}",
+            planet.temp_c, planet.o2_pct, planet.ch4_pct, planet.native_biomass
+        );
+        println!(
+            "  宜居指数 {:.0} / 100（胜利线 {HABITABILITY_WIN_THRESHOLD:.0}）= 已达标项的得分之和：",
+            planet.habitability
+        );
+        for item in script::habitability_checklist(planet) {
+            println!(
+                "    [{}] {} {} 当前 {:>6.1}   +{:.0}",
+                if item.met { "x" } else { " " },
+                item.name_zh,
+                pad_right(item.target_zh, 8),
+                item.value,
+                item.score
+            );
+        }
+        if self.designs.is_empty() {
+            println!("  还没有菌株设计：g 看基因表，n 组装，l 发射。");
+            return;
+        }
+        println!("  菌株设计：");
+        for (index, design) in self.designs.iter().enumerate() {
+            let orbit = if design.awaiting_landing {
+                "已发射，着陆结果见下一年战报".to_owned()
+            } else if design.stock > 0.0 {
+                format!("在轨菌量 {:.1}", design.stock)
+            } else if design.launched {
+                "在轨菌量 0（未送达或已灭绝）".to_owned()
+            } else {
+                "未发射".to_owned()
+            };
+            println!(
+                "    #{} {} | {} | ATP {:.1}/{:.0} | {orbit}{}",
+                index + 1,
+                design.spec.name,
+                abilities_zh(&design.spec),
+                design.spec.atp_cost,
+                script::ATP_BUDGET,
+                if design.patched {
+                    format!(" | 补丁：{DEMO_PATCH_NAME}")
+                } else {
+                    String::new()
+                }
+            );
+        }
+    }
+
+    fn print_history(&self) {
+        println!("   年 |   温度 | 氧气% | 甲烷% | 毒素 | 辐射 | 土壤 | 本土 |  菌群 | 宜居");
+        let mut frozen = false;
+        for record in &self.history {
+            let planet = &record.planet;
+            let is_iceball = planet.temp_c <= script::ICEBALL_TEMP_C;
+            let note = if record.year == 0 {
+                "  ← 开局"
+            } else if self.won_at == Some(record.year) {
+                "  ← 胜利"
+            } else if is_iceball && !frozen {
+                "  ← 冰球"
+            } else {
+                ""
+            };
+            frozen = is_iceball;
+            println!(
+                "  {:>3} | {:>6.1} | {:>5.1} | {:>5.1} | {:>4.0} | {:>4.0} | {:>4.0} | {:>4.0} | {:>5.0} | {:>4.0}{note}",
+                record.year,
+                planet.temp_c,
+                planet.o2_pct,
+                planet.ch4_pct,
+                planet.toxin_idx,
+                planet.radiation_idx,
+                planet.soil_fertility,
+                planet.native_biomass,
+                record.strain_total,
+                planet.habitability
+            );
+        }
+    }
+
+    fn print_curves(&self) {
+        let series =
+            |pick: fn(&YearRecord) -> f64| -> Vec<f64> { self.history.iter().map(pick).collect() };
+        println!("逐年曲线（横轴：年，第 0 年 = 开局）");
+        print_chart("地表均温 °C", &series(|record| record.planet.temp_c));
+        print_chart("氧气 %", &series(|record| record.planet.o2_pct));
+        print_chart("甲烷 %", &series(|record| record.planet.ch4_pct));
+        print_chart(
+            "菌群存量（各菌株合计）",
+            &series(|record| record.strain_total),
+        );
+        print_chart(
+            "本土生态（本土菌群生物量）",
+            &series(|record| record.planet.native_biomass),
+        );
+        print_chart("宜居指数", &series(|record| record.planet.habitability));
+    }
+
+    fn run_preset(&mut self, args: &[&str]) {
+        let preset = args
+            .first()
+            .and_then(|text| text.parse::<usize>().ok())
+            .and_then(|number| number.checked_sub(1))
+            .and_then(|index| PRESETS.get(index));
+        let Some(preset) = preset else {
+            println!("用法：p <1-{}>", PRESETS.len());
+            for (index, preset) in PRESETS.iter().enumerate() {
+                println!("  {} {}：{}", index + 1, preset.name, preset.expect);
+            }
+            return;
+        };
+        *self = Self::new(self.seed);
+        println!(
+            "▶ 预设脚本「{}」：{} · 种子 {}",
+            preset.name, preset.expect, self.seed
+        );
+        for command in preset.commands {
+            println!("脚本> {command}");
+            self.execute(command);
+        }
+    }
+
+    fn restart(&mut self, args: &[&str]) {
+        let seed = match args.first().map(|text| text.parse::<u64>()) {
+            None => self.seed,
+            Some(Ok(seed)) => seed,
+            Some(Err(_)) => {
+                println!("种子要是非负整数，例：r 12345");
+                return;
+            }
+        };
+        *self = Self::new(seed);
+        println!("已重开。");
+        self.print_status();
     }
 }
 
-/// 演示用的硬编码外部补丁（阶段二接入后由 bio_ai 产出）。
+fn parse_category(letter: &str) -> Option<StrainCategory> {
+    match letter {
+        "b" => Some(StrainCategory::Bacteria),
+        "f" => Some(StrainCategory::Fungi),
+        "v" => Some(StrainCategory::Virus),
+        _ => None,
+    }
+}
+
+/// 菌株对星球起作用的能力清单。
+fn abilities_zh(spec: &StrainSpec) -> String {
+    let mut abilities = Vec::new();
+    if spec.o2_delta > 0.0 {
+        abilities.push(format!("产氧 {:.1}", spec.o2_delta));
+    }
+    if spec.ch4_delta > 0.0 {
+        abilities.push(format!("产甲烷 {:.1}", spec.ch4_delta));
+    }
+    if spec.toxin_clear_rate > 0.0 {
+        abilities.push(format!("降毒 {:.1}", spec.toxin_clear_rate));
+    }
+    if genes::builds_soil(spec) {
+        abilities.push("造土".to_owned());
+    }
+    if genes::suppresses_native(spec) {
+        abilities.push("压制本土菌".to_owned());
+    }
+    if abilities.is_empty() {
+        "无（只影响自身存活）".to_owned()
+    } else {
+        abilities.join("、")
+    }
+}
+
+/// 硬编码的演示补丁，用来走通 `step_turn(external_patches)` 这条通路。
+/// 阶段二起，补丁由 `bio_ai` 生成。
 fn demo_patch(target_strain_id: &str) -> StrainPatch {
     StrainPatch {
-        target_strain_id: target_strain_id.to_string(),
-        name_zh: "低温休眠壳".to_string(),
-        mechanism_zh: "遇低温自动合成海藻糖外壳进入休眠，最低存活温度再降 15°C".to_string(),
-        hidden_side_effect_zh: "维持休眠壳额外耗能，分裂略微变慢".to_string(),
-        fact_en: "Cold-triggered trehalose dormancy shell: survives 15C colder, costs +1 ATP, \
-                  divides slightly slower."
-            .to_string(),
-        modifiers: StrainTraits {
+        target_strain_id: target_strain_id.to_owned(),
+        trait_name_zh: DEMO_PATCH_NAME.to_owned(),
+        mechanism_zh: "低温下进入休眠并形成保护壳，耐温下限再降 15°C".to_owned(),
+        hidden_side_effect_zh: "休眠壳持续消耗能量，能耗升高、增殖变慢".to_owned(),
+        fact_en: "gained a cold-dormancy shell that lowers its minimum survivable temperature \
+                  by 15 C at the price of extra ATP cost and slower growth."
+            .to_owned(),
+        modifiers: StrainModifiers {
             temp_min: -15.0,
             atp_cost: 1.0,
             growth_rate: -0.05,
-            ..StrainTraits::ZERO
+            ..StrainModifiers::default()
         },
     }
 }
 
 fn print_help() {
-    println!();
     println!("命令：");
-    println!("  g                          查看 18 个预设基因");
-    println!("  n <b|f|v> <基因序号...>     组装菌株并校验 ATP 预算，例：n b 1 5");
-    println!("  l <设计序号> [p|a] [次数]   发射：p=探针 a=方舟（默认方舟 1 次），例：l 1 a 3");
-    println!("  x <设计序号>               给该菌株排队一个硬编码外部补丁（下次结算生效）");
-    println!("  回车                       推进 1 年；t <年数> 连续推进");
-    println!("  s 状态   h 全程曲线表   r [seed] 重开   ? 帮助   q 退出");
+    println!("  g                       查看 18 个预设基因");
+    println!("  n <b|f|v> <基因序号...>  组装菌株设计（b 细菌 / f 真菌 / v 病毒），例：n b 2 3");
+    println!(
+        "  l <设计#> [p|a] [次数]   发射。p 探针：菌量 5，20% 坠毁；a 方舟：菌量 20。默认方舟 1 次，例：l 1 a 3"
+    );
+    println!("  x <设计#>               给在轨菌株排队一个硬编码外部补丁「{DEMO_PATCH_NAME}」");
+    println!("  回车 / t <年数>         推进 1 年 / 连续推进");
+    println!("  s / h / c               状态面板 / 逐年数据表 / ASCII 曲线");
+    println!(
+        "  p <1-{}>                 跑预设脚本（会先重开）；不带序号则列出脚本",
+        PRESETS.len()
+    );
+    println!("  r [种子]                重开，可换随机种子");
+    println!("  ? / q                   帮助 / 退出");
+    println!("规则：");
+    println!(
+        "  · 产甲烷多于产氧 → 每年升温一档；产氧多于产甲烷 → 氧气烧甲烷，每年降温一档；相等 → 温度不动。"
+    );
+    println!(
+        "  · 有菌在产氧 / 降毒 / 造土 / 压制本土菌 → 对应指标每年前进一档。辐射随氧气（臭氧层）下降。"
+    );
+    println!(
+        "  · 菌株 ATP 超预算会饿死；均温低于耐温下限会冻死；本土菌群 > 6 时普通真菌无法立足。"
+    );
+    println!(
+        "  · 宜居指数 = 已达标项得分之和：温度 35 + 氧气 35 + 毒素 10 + 辐射 10 + 土壤 10，≥ 80 胜利。"
+    );
 }
 
 fn print_genes() {
-    println!();
-    for (category, key, label) in CATEGORIES {
+    for base in &genes::CHASSIS {
         println!(
-            "【{label}】类别代号 {key} · 底盘 ATP {:.1}",
-            chassis(category).atp_cost
+            "【{}】{} · 底盘 ATP {:.1}，增殖率 {:.2}，变异风险 {:.2}",
+            base.name_zh, base.role_zh, base.atp_cost, base.growth_rate, base.mutation_risk
         );
-        for (index, gene) in genes_of(category).enumerate() {
+        for (index, gene) in genes::genes_of(base.category).iter().enumerate() {
             println!(
-                "  {}. {}  [{}] ATP {:.1} · {}",
+                "  {} {} ATP {:.1}  {}",
                 index + 1,
-                gene.name_zh,
-                gene.track.zh(),
-                gene.effects.atp_cost,
+                pad_right(gene.name_zh, 24),
+                gene.atp_cost,
                 gene.effect_zh
             );
         }
     }
-    println!("单株 ATP 预算 {ATP_BUDGET:.0}：超出则增殖变慢，超出过多落地即饿死。");
+    println!(
+        "所有底盘：抗辐射 80，耐温 -60~45°C。单株 ATP 预算 {:.0}（底盘 + 所选基因之和不能超过）。",
+        script::ATP_BUDGET
+    );
 }
 
-fn print_design(serial: usize, strain: &StrainSpec, (viable, overload): (bool, f64)) {
-    let t = &strain.traits;
-    let genes: Vec<&str> = strain
-        .preset_genes
-        .iter()
-        .filter_map(|id| GENE_TABLE.iter().find(|gene| gene.id == id))
-        .map(|gene| gene.name_zh)
-        .collect();
-    let genes = if genes.is_empty() {
-        "（纯底盘）".to_string()
-    } else {
-        genes.join(" + ")
+/// 画一条 ASCII 曲线：纵轴是数值，横轴每年占两列。
+fn print_chart(title: &str, values: &[f64]) {
+    let min = values.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = values.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    let span = max - min;
+    let rows = if span > 0.0 { CHART_ROWS } else { 1 };
+    let row_of = |value: f64| -> usize {
+        if span > 0.0 {
+            ((value - min) / span * (rows - 1) as f64).round() as usize
+        } else {
+            0
+        }
     };
-    println!(
-        "    #{serial} {}「{}」[{}] 基因：{genes}",
-        strain.id,
-        strain.name,
-        category_zh(strain.category)
-    );
-    println!(
-        "       ATP {:.1} / {ATP_BUDGET:.0}   增殖 {:.2}   产氧 {:+.1}   产甲烷 {:+.1}   降毒 {:.1}   造土 {:.1}   压制本土 {:.1}",
-        t.atp_cost,
-        t.growth_rate,
-        t.o2_delta,
-        t.ch4_delta,
-        t.toxin_clear_rate,
-        t.soil_build_rate,
-        t.native_suppress_rate
-    );
-    println!(
-        "       耐温 {:.0} ~ {:.0} °C   抗辐射 {:.0}   变异风险 {:.2}",
-        t.temp_min, t.temp_max, t.radiation_resist, t.mutation_risk
-    );
-    let verdict = if viable {
-        "可存活"
-    } else {
-        "不可存活，落地即饿死"
+
+    println!("  {title}（最低 {min:.1}，最高 {max:.1}）");
+    for row in (0..rows).rev() {
+        let level = if span > 0.0 {
+            min + span * row as f64 / (rows - 1) as f64
+        } else {
+            min
+        };
+        let marks: String = values
+            .iter()
+            .map(|&value| if row_of(value) == row { "* " } else { "  " })
+            .collect();
+        println!("  {level:>7.1} |{}", marks.trim_end());
+    }
+    println!("          +{}", "-".repeat(values.len() * 2));
+
+    let mut ticks = vec![b' '; values.len() * 2 + 2];
+    for year in (0..values.len()).step_by(5) {
+        let label = year.to_string();
+        ticks[year * 2..year * 2 + label.len()].copy_from_slice(label.as_bytes());
+    }
+    println!("           {}", String::from_utf8_lossy(&ticks).trim_end());
+}
+
+/// 按终端显示宽度右侧补空格：中日韩字符占两列。
+fn pad_right(text: &str, width: usize) -> String {
+    let shown: usize = text.chars().map(|c| if is_wide(c) { 2 } else { 1 }).sum();
+    format!("{text}{}", " ".repeat(width.saturating_sub(shown)))
+}
+
+fn is_wide(c: char) -> bool {
+    matches!(
+        c,
+        '\u{2E80}'..='\u{9FFF}'
+            | '\u{F900}'..='\u{FAFF}'
+            | '\u{FE30}'..='\u{FE4F}'
+            | '\u{FF00}'..='\u{FF60}'
+            | '\u{FFE0}'..='\u{FFE6}'
+    )
+}
+
+fn main() {
+    let seed = match std::env::args().nth(1).map(|text| text.parse::<u64>()) {
+        None => DEFAULT_SEED,
+        Some(Ok(seed)) => seed,
+        Some(Err(_)) => {
+            eprintln!("用法：play_eco_sim [随机种子]（非负整数）");
+            std::process::exit(2);
+        }
     };
+    let mut session = Session::new(seed);
+    println!("《创世菌株》阶段一体验台 · 行星生态沙盒（零 AI、零资金限制、火箭免费无限发射）");
     println!(
-        "       预算校验：{verdict}（ATP 过载 {:.0}%）",
-        overload * 100.0
+        "目标：{MVP_TOTAL_TURNS} 年内把宜居指数做到 {HABITABILITY_WIN_THRESHOLD:.0}。\
+         输入 ? 看命令和规则，p 看预设脚本。"
     );
-}
+    session.print_status();
 
-fn parse_category(key: &str) -> Option<StrainCategory> {
-    CATEGORIES
-        .iter()
-        .find(|(_, code, _)| *code == key)
-        .map(|(category, _, _)| *category)
-}
-
-fn category_zh(category: StrainCategory) -> &'static str {
-    CATEGORIES
-        .iter()
-        .find(|(candidate, _, _)| *candidate == category)
-        .map(|(_, _, label)| *label)
-        .unwrap_or("未知")
-}
-
-/// ASCII 进度条。
-fn bar(value: f64, max: f64) -> String {
-    let filled = ((value / max).clamp(0.0, 1.0) * BAR_WIDTH as f64).round() as usize;
-    format!("{}{}", "#".repeat(filled), ".".repeat(BAR_WIDTH - filled))
+    let stdin = io::stdin();
+    let echo_input = !stdin.is_terminal();
+    let mut line = String::new();
+    loop {
+        print!("{} ", session.prompt());
+        let _ = io::stdout().flush();
+        line.clear();
+        match stdin.lock().read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let command = line.trim();
+        if echo_input {
+            println!("{command}");
+        }
+        if !session.execute(command) {
+            break;
+        }
+    }
 }

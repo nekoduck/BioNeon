@@ -1,6 +1,6 @@
 [package]
 name = "eco_sim"
-description = "[阶段一 / 模块 1] 行星生态与物理仿真沙盒（纯确定性 Code，零 AI 调用）"
+description = "[阶段一 / 模块 1] 行星生态仿真沙盒：硬编码剧本引擎（纯确定性 Code，零 AI 调用）"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,4 +12,3 @@ workspace = true
 [dependencies]
 contracts.workspace = true
 serde.workspace = true
-libm.workspace = true

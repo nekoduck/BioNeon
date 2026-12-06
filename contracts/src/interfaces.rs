@@ -1,10 +1,9 @@
-//! 接口契约：三个引擎的 trait（方案中的 `IEcoSimEngine` / `IBioAIEngine` / `IEarthAIEngine`）。
+//! 接口契约：三个引擎的 trait，方法与《MVP 落地方案》的 `Protocol` 一一对应。
 //!
 //! Rust 化约定：
-//! - 方案里的 `Protocol` → trait，全部对象安全，可用 `Box<dyn …>` 热插拔不同实现；
-//! - `Send + Sync`：发售版是带渲染主循环的原生客户端，AI 调用（200ms~4s）要能丢到后台线程；
-//! - AI 引擎方法不返回 `Result`：网络 / 模型失败必须在实现内部降级为确定性兜底内容，
-//!   主循环永远拿得到结果。
+//! - `Protocol` → 对象安全的 trait，可用 `Box<dyn …>` 热插拔不同实现；
+//! - `Send + Sync`：发售版是带渲染主循环的原生客户端，AI 调用要能放到后台线程；
+//! - AI 引擎方法不返回 `Result`：网络 / 模型失败必须在实现内部降级为确定性兜底内容。
 
 use crate::models::{
     CrisisContext, EarthSnapshot, HearingRoundResult, MutationEvent, PayloadTier, PlanetDelta,
@@ -23,18 +22,10 @@ pub trait IEcoSimEngine: Send + Sync {
     fn deploy_strain(&mut self, strain: StrainSpec, payload_tier: PayloadTier);
 
     /// 推进 1 年确定性仿真，返回新快照、精确变化量与客观事实事件。
-    ///
-    /// `external_patches` 为空切片即“无补丁”（对应方案中的 `None`）。
     fn step_turn(
         &mut self,
-        external_patches: &[StrainPatch],
+        external_patches: Option<Vec<StrainPatch>>,
     ) -> (PlanetSnapshot, PlanetDelta, Vec<WorldEvent>);
-
-    /// 当前在轨菌株（含最新生物量）。
-    ///
-    /// 方案的 Python 版靠共享可变引用回读 `StrainSpec.biomass`；Rust 没有这种别名，
-    /// 所以补一个只读访问器。
-    fn strains(&self) -> &[StrainSpec];
 }
 
 /// [阶段二 / 模块 2] AI 基因工坊与生态涌现引擎：Jev 裁判防作弊 + LLM 创世合成。

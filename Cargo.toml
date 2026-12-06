@@ -16,7 +16,6 @@ publish = false # 商业闭源项目：禁止误发布到 crates.io
 contracts = { path = "contracts" }
 eco_sim = { path = "modules/eco_sim" }
 serde = { version = "1", features = ["derive"] }
-libm = "0.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
