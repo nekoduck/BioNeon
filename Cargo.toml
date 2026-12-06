@@ -1,0 +1,26 @@
+[workspace]
+resolver = "3"
+members = [
+    "contracts",              # [底座 / Day 0 冻结] 数据契约 + 接口 trait
+    "modules/eco_sim",        # [阶段一] 行星生态与物理仿真沙盒
+    "harnesses/play_eco_sim", # [Gate 1 验收台] 终端人工体验台
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false # 商业闭源项目：禁止误发布到 crates.io
+
+[workspace.dependencies]
+contracts = { path = "contracts" }
+eco_sim = { path = "modules/eco_sim" }
+serde = { version = "1", features = ["derive"] }
+libm = "0.2"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
