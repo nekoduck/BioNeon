@@ -1,0 +1,240 @@
+//! 模块内部的 AI 端口：Jev（System-1 判断）与 LLM（System-2 生成）的调用接口。
+//!
+//! 流水线（`engine`）只认这两个 trait：
+//! - 硬编码阶段接 `scripted` 里的剧本实现；
+//! - 接入真实 AI 时换成 HTTP 客户端，流水线、阈值和钳制代码不动。
+//!
+//! 端口留在模块内部、不进 `contracts`：`contracts` 管模块之间怎么通信，
+//! 这里管模块自己怎么调用 AI。
+
+use std::fmt;
+
+/// 喂给 AI 的精简英文状态切片：有序的“键 → 英文短文本”。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct AiState {
+    entries: Vec<(String, String)>,
+}
+
+impl AiState {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 追加一项（链式调用）。
+    pub fn with(mut self, key: &str, value: impl Into<String>) -> Self {
+        self.entries.push((key.to_owned(), value.into()));
+        self
+    }
+
+    pub fn get(&self, key: &str) -> Option<&str> {
+        self.entries
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+    }
+
+    /// 把某一项读成数字；没有这一项或它不是数字时为 `None`。
+    pub fn number(&self, key: &str) -> Option<f64> {
+        self.get(key)?.trim().parse().ok()
+    }
+
+    pub fn entries(&self) -> &[(String, String)] {
+        &self.entries
+    }
+}
+
+/// Jev 的三种判断原语。
+#[derive(Debug, Clone, PartialEq)]
+pub enum JevQuestionKind {
+    /// 是 / 否判断：返回“是”的校准概率。
+    Noul,
+    /// 分档打分：返回选中的档位。
+    Score { levels: Vec<String> },
+    /// 多选一：返回选中的选项。
+    Choice { choices: Vec<String> },
+}
+
+/// Fan-Out 里的一个问题。
+#[derive(Debug, Clone, PartialEq)]
+pub struct JevQuestion {
+    pub key: String,
+    pub question: String,
+    pub kind: JevQuestionKind,
+}
+
+impl JevQuestion {
+    pub fn noul(key: &str, question: &str) -> Self {
+        Self {
+            key: key.to_owned(),
+            question: question.to_owned(),
+            kind: JevQuestionKind::Noul,
+        }
+    }
+
+    /// 档位为 `"1"..="max_level"` 的打分题。
+    pub fn score(key: &str, question: &str, max_level: u8) -> Self {
+        Self {
+            key: key.to_owned(),
+            question: question.to_owned(),
+            kind: JevQuestionKind::Score {
+                levels: (1..=max_level).map(|level| level.to_string()).collect(),
+            },
+        }
+    }
+
+    pub fn choice(key: &str, question: &str, choices: &[&str]) -> Self {
+        Self {
+            key: key.to_owned(),
+            question: question.to_owned(),
+            kind: JevQuestionKind::Choice {
+                choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
+            },
+        }
+    }
+}
+
+/// 一次 Fan-Out：同一份 state 上并行评估的全部问题，对应 1 次 Jev API 调用。
+#[derive(Debug, Clone, PartialEq)]
+pub struct JevRequest {
+    pub state: AiState,
+    pub questions: Vec<JevQuestion>,
+}
+
+/// Jev 对一个问题的回答。
+#[derive(Debug, Clone, PartialEq)]
+pub enum JevAnswer {
+    Noul {
+        probability: f64,
+    },
+    /// 选中的档位，从 1 开始数。
+    Score {
+        level: u8,
+    },
+    Choice {
+        choice: String,
+    },
+}
+
+/// 一次 Fan-Out 的全部回答，按问题的键读取。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct JevResponse {
+    answers: Vec<(String, JevAnswer)>,
+}
+
+impl JevResponse {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// 追加一个回答（链式调用）。
+    pub fn with(mut self, key: &str, answer: JevAnswer) -> Self {
+        self.answers.push((key.to_owned(), answer));
+        self
+    }
+
+    pub fn answers(&self) -> &[(String, JevAnswer)] {
+        &self.answers
+    }
+
+    fn answer(&self, key: &str) -> Result<&JevAnswer, AiError> {
+        self.answers
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, answer)| answer)
+            .ok_or_else(|| AiError::InvalidResponse(format!("Jev 没有回答问题 {key}")))
+    }
+
+    /// 读一个 Noul 概率；不在 0~1 之间算无效回答。
+    pub fn noul(&self, key: &str) -> Result<f64, AiError> {
+        match self.answer(key)? {
+            JevAnswer::Noul { probability } if (0.0..=1.0).contains(probability) => {
+                Ok(*probability)
+            }
+            other => Err(AiError::InvalidResponse(format!(
+                "问题 {key} 应返回 0~1 的 Noul 概率，实际是 {other:?}"
+            ))),
+        }
+    }
+
+    /// 读一个 Score 档位；不在 `1..=max_level` 之间算无效回答。
+    pub fn score(&self, key: &str, max_level: u8) -> Result<u8, AiError> {
+        match self.answer(key)? {
+            JevAnswer::Score { level } if (1..=max_level).contains(level) => Ok(*level),
+            other => Err(AiError::InvalidResponse(format!(
+                "问题 {key} 应返回 1~{max_level} 的 Score 档位，实际是 {other:?}"
+            ))),
+        }
+    }
+
+    /// 读一个 Choice 选项。
+    pub fn choice(&self, key: &str) -> Result<&str, AiError> {
+        match self.answer(key)? {
+            JevAnswer::Choice { choice } => Ok(choice),
+            other => Err(AiError::InvalidResponse(format!(
+                "问题 {key} 应返回 Choice 选项，实际是 {other:?}"
+            ))),
+        }
+    }
+}
+
+/// LLM 的生成任务。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum LlmTask {
+    /// 把玩家的中文脑洞整理成一句英文摘要。
+    SummarizeIdea,
+    /// 把通过校验的脑洞设计成结构化性状补丁。
+    DesignPatch,
+    /// 基于当前生态危机发明一个涌现突变体 / 生态事件。
+    InventMutation,
+}
+
+impl LlmTask {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::SummarizeIdea => "summarize_idea",
+            Self::DesignPatch => "design_patch",
+            Self::InventMutation => "invent_mutation",
+        }
+    }
+}
+
+/// 一次 LLM 生成请求。
+#[derive(Debug, Clone, PartialEq)]
+pub struct LlmRequest {
+    pub task: LlmTask,
+    /// 任务指令（系统提示词），含输出 JSON 的字段约定。
+    pub instruction: String,
+    pub state: AiState,
+}
+
+/// AI 调用失败。流水线拿到它之后在模块内部降级，不向接口外抛错。
+#[derive(Debug, Clone, PartialEq)]
+pub enum AiError {
+    /// 服务给不出回答：网络失败、超时，或硬编码剧本库没有收录。
+    Unavailable(String),
+    /// 有回答，但结构不符合约定。
+    InvalidResponse(String),
+}
+
+impl fmt::Display for AiError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Unavailable(reason) => write!(f, "AI 不可用：{reason}"),
+            Self::InvalidResponse(reason) => write!(f, "AI 输出不符合约定：{reason}"),
+        }
+    }
+}
+
+impl std::error::Error for AiError {}
+
+/// Jev：非自回归判别式模型，只判断、不生成文本、不做数学。
+pub trait JevJudge: Send + Sync {
+    /// 单次 Fan-Out：一次调用并行回答 `request.questions` 里的全部问题。
+    fn fan_out(&self, request: &JevRequest) -> Result<JevResponse, AiError>;
+}
+
+/// LLM：只在流水线需要创造内容时按需调用。
+pub trait LlmGenerator: Send + Sync {
+    /// 按任务生成结构化输出，返回 JSON 文本。
+    fn generate(&self, request: &LlmRequest) -> Result<String, AiError>;
+}

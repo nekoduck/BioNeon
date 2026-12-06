@@ -276,7 +276,7 @@ pub struct WorldLedger {
 
 // ───────────────────────── 阶段二：bio_ai 出入参 ─────────────────────────
 
-/// Jev 对玩家自由魔改的单次 Fan-Out 评估结果。
+/// Jev 对玩家自由魔改的单次 Fan-Out 评估结果：原始分，未经 Code 加工。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct GeneJevVerdict {
     /// Noul：是否为“许愿式无敌词条”（概率）。
@@ -291,15 +291,29 @@ pub struct GeneJevVerdict {
     pub ethical_controversy: f64,
 }
 
+/// 自定义基因合成的结局。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SynthesisOutcome {
+    /// 通过 Jev 校验并完成合成。ATP 惩罚可能重到落地即饿死，但菌株是合规的。
+    Synthesized,
+    /// 被判定为“许愿式无敌词条”，驳回。
+    RejectedAsCheat,
+    /// 生物合理性被评为“纯魔法”，驳回。
+    RejectedAsImplausible,
+    /// 本次没有产出：Jev / LLM 不可用、输出无法解析，或者玩家的脑洞是空的。
+    Unavailable,
+}
+
 /// 自定义基因合成结果。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StrainSynthesisResult {
-    /// 是否通过 Jev 合法性校验并完成合成。
-    pub accepted: bool,
-    pub verdict: GeneJevVerdict,
-    /// 被拦截时的中文原因（科学家吐槽）。
+    pub outcome: SynthesisOutcome,
+    /// Jev 原始评估；Jev 没能给出评估时为 `None`。
+    pub verdict: Option<GeneJevVerdict>,
+    /// 没有合成时的中文原因；驳回时是科学家的吐槽。
     pub rejection_reason_zh: Option<String>,
-    /// LLM 生成并经 Code 钳制的性状补丁。
+    /// LLM 生成、经 Code 钳制并计入 Jev 惩罚的性状补丁。
     pub patch: Option<StrainPatch>,
     /// 打完补丁的合规菌株。
     pub strain: Option<StrainSpec>,
