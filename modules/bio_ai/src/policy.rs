@@ -16,6 +16,29 @@ pub const MUTATION_WAKE_THRESHOLD: f64 = 0.72;
 /// 质检拦截线：LLM 产出违背星球事实或提到已灭绝菌株的概率超过它，整条突变作废。
 pub const QC_REJECT_THRESHOLD: f64 = 0.5;
 
+// —— 混合突变触发：Code 裁定明显危机 / 明显平静的阈值（见 `facts::PressureFacts::crisis`）。——
+// 真实 Jev 判不出“本株在繁荣的危机”的选择压力，这些客观阈值由 Code 拍板，Jev 只管中间地带。
+/// 冷崩溃：工程菌死亡比例（%，负数）不高于它。
+pub const COLD_CRASH_DIEOFF_PCT: f64 = -30.0;
+/// 冷崩溃：一年降温幅度（°C）不高于它。
+pub const COLD_CRASH_TEMP_DROP_C: f64 = -3.0;
+/// 氧气冲击：氧气一年上升的百分点不低于它。
+pub const OXYGEN_SURGE_PCT: f64 = 3.0;
+/// 本土菌相对变化（%）不高于它即视为本土崩溃。
+pub const NATIVE_COLLAPSE_PCT: f64 = -30.0;
+/// 宿主崩溃：本土生物量低于它（接近灭绝）。
+pub const HOST_COLLAPSE_NATIVE_FLOOR: f64 = 1.5;
+/// 失控升温：一年升温幅度（°C）不低于它。
+pub const METHANE_TEMP_RISE_C: f64 = 10.0;
+/// 失控升温：当前气温（°C）不低于它。
+pub const METHANE_TEMP_FLOOR_C: f64 = 30.0;
+/// 大规模死亡：工程菌死亡比例（%，负数）不高于它。
+pub const MASS_DIEOFF_PCT: f64 = -40.0;
+/// 中间地带下限：工程菌死亡比例（%，负数）不高于它即交给 Jev 判（不足则按明显平静压制）。
+pub const MODERATE_DIEOFF_PCT: f64 = -15.0;
+/// 中间地带下限：一年降温幅度（°C）不高于它即交给 Jev 判。
+pub const MODERATE_TEMP_DROP_C: f64 = -5.0;
+
 /// ATP 惩罚档位（1-5）→ 追加的代谢能耗。
 pub const ATP_PENALTY_BY_TIER: [f64; 5] = [0.0, 0.5, 1.0, 2.5, 10.0];
 /// 致命档：这一档追加的能耗不小于仿真侧的 ATP 预算（10），任何菌株叠上它总能耗都超出预算，

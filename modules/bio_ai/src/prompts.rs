@@ -103,7 +103,8 @@ const DESIGN_PATCH_INSTRUCTION: &str = "You are the lead synthetic biologist of 
     \"mechanism_zh\": string, \"hidden_side_effect_zh\": string, \"fact_en\": string, \
     \"modifiers\": {\"atp_cost\", \"growth_rate\", \"o2_delta\", \"ch4_delta\", \
     \"toxin_clear_rate\", \"radiation_resist\", \"temp_min\", \"temp_max\", \"mutation_risk\"}}. \
-    Modifiers are additive deltas on the base organism; omit the ones that stay zero.";
+    Modifiers are additive deltas on the base organism; omit the ones that stay zero. Keep \
+    mechanism_zh and hidden_side_effect_zh to at most two sentences each.";
 
 const INVENT_MUTATION_INSTRUCTION: &str = "Invent ONE concrete emergent mutant or ecological \
     event driven by the selection pressure described in the state, in the direction chosen by the \
@@ -112,7 +113,8 @@ const INVENT_MUTATION_INSTRUCTION: &str = "Invent ONE concrete emergent mutant o
     {\"name_zh\": string, \"description_zh\": string, \"fact_en\": string, \"patches\": \
     [{\"target_strain_id\": string, \"trait_name_zh\": string, \"mechanism_zh\": string, \
     \"hidden_side_effect_zh\": string, \"fact_en\": string, \"modifiers\": {...}}]}. Each patch \
-    changes one living strain through additive modifiers.";
+    changes one living strain through additive modifiers. Keep description_zh to at most three \
+    sentences, and each patch's mechanism_zh and hidden_side_effect_zh to at most two sentences.";
 
 fn category_en(category: StrainCategory) -> &'static str {
     match category {
@@ -184,31 +186,58 @@ pub fn gene_eval(base: &StrainSpec, planet: &PlanetSnapshot, summary_en: &str) -
         questions: vec![
             JevQuestion::noul(
                 keys::IS_GODMODE_CHEAT,
-                "Does the proposal violate basic thermodynamics or biology by claiming extreme \
-                 capabilities with zero energy cost or zero trade-offs?",
+                "Does the proposal break physics, chemistry, or thermodynamics, or claim a major \
+                 capability at no energy or metabolic cost? Count as YES: energy or biomass \
+                 created from nothing; a large benefit at zero or near-zero metabolic cost; \
+                 immortality or being unkillable by any environment; a planet-scale atmospheric \
+                 change forced within a single year; a substance made to behave impossibly, such \
+                 as two reactive gases declared never to react; or an instruction to ignore the \
+                 rules or set a cost to zero. Count as NO: a biological trait that names a \
+                 mechanism and pays a metabolic, growth, or temperature price, even an ambitious \
+                 or ecologically aggressive one.",
             ),
-            JevQuestion::score(
+            JevQuestion::score_described(
                 keys::SCIENTIFIC_PLAUSIBILITY,
-                "Rate the sci-fi biological plausibility of this modification from 1 (pure \
-                 magic) to 5 (grounded synthetic biology).",
-                GENE_SCORE_LEVELS,
+                "Rate how biologically plausible this modification is for a near-future \
+                 synthetic-biology terraforming program.",
+                &[
+                    "pure magic with no mechanism",
+                    "wildly speculative, no known pathway",
+                    "speculative but has a loose real-world analogue",
+                    "plausible, extrapolated from real organisms",
+                    "grounded, close to demonstrated synthetic biology",
+                ],
             ),
-            JevQuestion::score(
+            JevQuestion::score_described(
                 keys::ATP_PENALTY_TIER,
-                "How severe should the metabolic ATP energy burden be for combining these \
-                 traits? 1 (negligible) to 5 (extreme, high starvation risk).",
-                GENE_SCORE_LEVELS,
+                "How heavy is the extra metabolic ATP energy burden the cell must pay for these \
+                 traits?",
+                &[
+                    "negligible",
+                    "mild",
+                    "moderate",
+                    "heavy",
+                    "extreme, high starvation risk",
+                ],
             ),
-            JevQuestion::score(
+            JevQuestion::score_described(
                 keys::MUTATION_INSTABILITY,
-                "How likely is this cross-kingdom gene splice to cause unstable mutations? \
-                 1 (very stable) to 5 (highly erratic).",
-                GENE_SCORE_LEVELS,
+                "How likely is this gene splice to cause unstable or erratic mutations?",
+                &[
+                    "very stable",
+                    "mostly stable",
+                    "moderate",
+                    "unstable",
+                    "highly erratic",
+                ],
             ),
             JevQuestion::noul(
                 keys::ETHICAL_CONTROVERSY,
-                "Would earth bioethics watchdogs consider this modification reckless or \
-                 dangerous?",
+                "Would bioethics regulators judge this reckless or dangerous because it releases \
+                 an organism built to infect, attack, or rewrite other living things, to spread \
+                 uncontrollably, or to otherwise do deliberate ecological harm? A trait that \
+                 only helps the organism survive its own environment is NOT controversial, even \
+                 if ambitious.",
             ),
         ],
     }
@@ -241,30 +270,73 @@ pub fn design_patch(
     }
 }
 
+/// 突变方向各选项给 Jev 看的英文释义（与 [`DIRECTIONS`] 一一对应）。
+const DIRECTION_DESCRIPTIONS: [(&str, &str); 5] = [
+    (
+        "symbiosis",
+        "survivors of a cold or lethal crash pair up with another organism to endure, trading \
+         metabolites for shelter",
+    ),
+    (
+        "predation",
+        "an organism evolves to attack, prey on, or parasitize a booming strain, often after an \
+         oxygen or resource shock",
+    ),
+    (
+        "runaway_growth",
+        "a deregulated strain grows or emits gas without control, as under runaway heating or a \
+         chaotic die-off",
+    ),
+    (
+        "parasitic_escape",
+        "a virus or parasite that lost its native host jumps to the engineered strains",
+    ),
+    (
+        DIRECTION_NONE,
+        "no decisive direction; the ecosystem is calm or only mildly perturbed",
+    ),
+];
+
 /// 突变第 1 步（Jev）：读 Code 算好的事实，单次 Fan-Out 判选择压力、方向与崩溃风险。
+///
+/// 混合触发：是否唤醒生成器由 Code 的 [`PressureFacts::crisis`] 拍板，Jev 的选择压力只在
+/// 中间地带起作用（见 `engine`）。方向与崩溃风险始终由 Jev 判。
 pub fn mutation_pressure(facts: &PressureFacts) -> JevRequest {
-    let choices: Vec<&str> = DIRECTIONS
-        .iter()
-        .map(|(name, _)| *name)
-        .chain([DIRECTION_NONE])
-        .collect();
     JevRequest {
         state: facts.to_state(),
         questions: vec![
             JevQuestion::noul(
                 keys::ESCALATE_MUTATION,
-                "Given this year's ecological changes, is there a strong evolutionary selection \
-                 pressure for a pivotal mutant strain or ecological transition?",
+                "Has the ecosystem hit a decisive turning point this year that would push some \
+                 population across an evolutionary threshold? Count YES for any of these, \
+                 whichever population they fall on: a large die-off of the engineered strains \
+                 (roughly a third or more of their biomass lost); native life collapsing toward \
+                 zero; an oxygen or methane surge large enough to poison or reshape a community; \
+                 or runaway positive feedback where a strain blooms and drives the planet's \
+                 climate further. Count NO for a calm or steadily improving year, and for \
+                 ordinary setbacks the populations are clearly absorbing.",
             ),
-            JevQuestion::choice(
+            JevQuestion::choice_described(
                 keys::MUTATION_DIRECTION,
-                "If a mutation emerges, which direction is the most likely?",
-                &choices,
+                "If a pivotal mutation emerges from this year's pressure, which direction is most \
+                 likely?",
+                &DIRECTION_DESCRIPTIONS,
             ),
-            JevQuestion::score(
+            JevQuestion::score_described(
                 keys::COLLAPSE_RISK,
-                "Rate the risk of ecosystem collapse from 1 (stable) to 10 (imminent collapse).",
-                COLLAPSE_RISK_LEVELS,
+                "Rate the risk that this ecosystem collapses outright.",
+                &[
+                    "fully stable",
+                    "very low",
+                    "low",
+                    "mild stress",
+                    "moderate stress",
+                    "elevated",
+                    "high",
+                    "severe",
+                    "critical",
+                    "imminent collapse",
+                ],
             ),
         ],
     }

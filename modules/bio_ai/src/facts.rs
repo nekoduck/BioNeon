@@ -2,10 +2,52 @@
 //!
 //! Jev 不做数学。涨跌幅、死亡比例、谁跌得最惨、谁是产氧主力，都在这里算好写进英文 state。
 
-use contracts::{PlanetDelta, PlanetSnapshot, StrainCategory, StrainSpec};
+use contracts::{MutationDirection, PlanetDelta, PlanetSnapshot, StrainCategory, StrainSpec};
 
+use crate::policy;
 use crate::ports::AiState;
 use crate::prompts::keys;
+
+/// 混合触发下 Code 对本回合的裁定：先算后判里的“先算”。
+///
+/// 真实 Jev 在本株繁荣的危机（氧气冲击、失控升温）上判不出压力，和平静年份分不开，
+/// 所以是否唤醒突变生成器改由 Code 按客观事实拍板：五个明显危机直接触发、
+/// 明显平静直接压制，只有中间地带（`Ambiguous`）才交给 Jev 的选择压力定夺。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Crisis {
+    /// 冰点以下继续骤降、工程菌大量冻死、本土菌还在：幸存者与本土菌共生。
+    ColdCrash,
+    /// 氧气猛涨毒杀本土厌氧菌：本土菌反扑捕食产氧菌。
+    OxygenShock,
+    /// 本土宿主趋近灭绝、病毒断粮：病毒跨界逃逸到工程菌。
+    HostCollapse,
+    /// 星球过热且仍在快速升温、产甲烷菌在场：嗜热失控增殖。
+    MethaneRunaway,
+    /// 其他原因的大规模死亡：靠高突变率试错的幸存株。
+    DieOff,
+    /// 中间地带：有中度压力但不是明显危机，交给 Jev 判。
+    Ambiguous,
+    /// 明显平静：无需唤醒，Code 直接压制，不调用 Jev。
+    Calm,
+}
+
+impl Crisis {
+    /// 五个明显危机：Code 直接触发，不看 Jev 的选择压力。
+    pub fn is_hard_crisis(self) -> bool {
+        !matches!(self, Self::Ambiguous | Self::Calm)
+    }
+
+    /// 明显危机对应的保底突变方向：Jev 给不出具体方向时用它兜底。
+    pub fn suggested_direction(self) -> Option<MutationDirection> {
+        Some(match self {
+            Self::ColdCrash => MutationDirection::Symbiosis,
+            Self::OxygenShock => MutationDirection::Predation,
+            Self::HostCollapse => MutationDirection::ParasiticEscape,
+            Self::MethaneRunaway | Self::DieOff => MutationDirection::RunawayGrowth,
+            Self::Ambiguous | Self::Calm => return None,
+        })
+    }
+}
 
 /// 相对变化（%）；原值为 0 时记 0。
 fn change_pct(before: f64, after: f64) -> f64 {
@@ -136,6 +178,47 @@ impl PressureFacts {
             engineered_biomass: engineered_after,
             engineered_change_pct: change_pct(engineered_before, engineered_after),
             strains,
+        }
+    }
+
+    /// Code 对本回合的裁定（混合触发的“先算”部分）。阈值集中在 [`policy`]。
+    ///
+    /// 从上到下第一条命中的生效，顺序与危机的严重程度一致。
+    pub fn crisis(&self) -> Crisis {
+        let die_off = self.engineered_change_pct;
+        if die_off <= policy::COLD_CRASH_DIEOFF_PCT
+            && self.temp_change_c <= policy::COLD_CRASH_TEMP_DROP_C
+            && self.temp_c < 0.0
+            && self.native_biomass > 0.0
+            && self.most_declined().is_some()
+        {
+            Crisis::ColdCrash
+        } else if self.o2_change >= policy::OXYGEN_SURGE_PCT
+            && self.native_change_pct <= policy::NATIVE_COLLAPSE_PCT
+            && self.native_biomass > 0.0
+            && self.top_o2_producer().is_some()
+        {
+            Crisis::OxygenShock
+        } else if self.largest_virus().is_some()
+            && self.largest_cellular().is_some()
+            && self.native_biomass <= policy::HOST_COLLAPSE_NATIVE_FLOOR
+            && self.native_change_pct <= policy::NATIVE_COLLAPSE_PCT
+        {
+            Crisis::HostCollapse
+        } else if self.temp_change_c >= policy::METHANE_TEMP_RISE_C
+            && self.temp_c >= policy::METHANE_TEMP_FLOOR_C
+            && self.top_ch4_producer().is_some()
+        {
+            Crisis::MethaneRunaway
+        } else if die_off <= policy::MASS_DIEOFF_PCT && self.most_declined().is_some() {
+            Crisis::DieOff
+        } else if die_off <= policy::MODERATE_DIEOFF_PCT
+            || self.temp_change_c <= policy::MODERATE_TEMP_DROP_C
+            || self.native_change_pct <= policy::NATIVE_COLLAPSE_PCT
+        {
+            Crisis::Ambiguous
+        } else {
+            Crisis::Calm
         }
     }
 

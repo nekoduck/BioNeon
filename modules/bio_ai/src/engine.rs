@@ -14,7 +14,8 @@ use contracts::{
 };
 
 use crate::drafts::{self, IdeaSummaryDraft, MutationDraft, PatchDraft};
-use crate::facts::PressureFacts;
+use crate::facts::{Crisis, PressureFacts};
+use crate::live::{LiveJev, LiveLlm};
 use crate::policy::{self, ClampNote};
 use crate::ports::{AiError, JevJudge, LlmGenerator};
 use crate::prompts::{self, keys};
@@ -62,6 +63,26 @@ impl BioAiEngine {
             )),
         );
         (engine, log)
+    }
+
+    /// 真实 AI 装配：Jev 读 `JEV_KEY`、LLM 读 `CLAUDE_KEY`，走官方 HTTP 端点。
+    pub fn live_from_env() -> Result<Self, AiError> {
+        Ok(Self::new(
+            Box::new(LiveJev::from_env()?),
+            Box::new(LiveLlm::from_env()?),
+        ))
+    }
+
+    /// 同 [`BioAiEngine::live_from_env`]，并记录每一次真实 AI 调用，供体验台展示原始问答与耗时。
+    pub fn live_from_env_with_trace() -> Result<(Self, TraceLog), AiError> {
+        let jev = LiveJev::from_env()?;
+        let llm = LiveLlm::from_env()?;
+        let log = TraceLog::new();
+        let engine = Self::new(
+            Box::new(TracedJev::new(Box::new(jev), log.clone())),
+            Box::new(TracedLlm::new(Box::new(llm), log.clone())),
+        );
+        Ok((engine, log))
     }
 
     /// 魔改第 1 步：LLM 把中文脑洞整理成英文摘要。
@@ -272,17 +293,32 @@ impl IBioAIEngine for BioAiEngine {
         let facts = PressureFacts::compute(planet_ctx, delta, active_strains);
         facts.living().next()?;
 
-        // 2. Jev 单次 Fan-Out：选择压力 / 突变方向 / 崩溃风险。压力不过线就静默返回。
-        let answers = self.jev.fan_out(&prompts::mutation_pressure(&facts)).ok()?;
-        let selection_pressure = answers.noul(keys::ESCALATE_MUTATION).ok()?;
-        if selection_pressure <= policy::MUTATION_WAKE_THRESHOLD {
+        // 2. 混合触发的“先算”：明显平静由 Code 直接压制，连 Jev 都不调。
+        let crisis = facts.crisis();
+        if crisis == Crisis::Calm {
             return None;
         }
-        let direction =
-            prompts::direction_from_choice(answers.choice(keys::MUTATION_DIRECTION).ok()?)?;
+
+        // 3. Jev 单次 Fan-Out：选择压力 / 突变方向 / 崩溃风险。
+        let answers = self.jev.fan_out(&prompts::mutation_pressure(&facts)).ok()?;
+        let selection_pressure = answers.noul(keys::ESCALATE_MUTATION).ok()?;
+
+        // 4. 是否唤醒：明显危机 Code 拍板，中间地带看 Jev 的选择压力过不过唤醒线。
+        let triggered =
+            crisis.is_hard_crisis() || selection_pressure > policy::MUTATION_WAKE_THRESHOLD;
+        if !triggered {
+            return None;
+        }
         let collapse_risk = answers
             .score(keys::COLLAPSE_RISK, prompts::COLLAPSE_RISK_LEVELS)
             .ok()?;
+
+        // 方向由 Jev 判；Jev 给不出具体方向时，用危机对应的保底方向兜底。
+        let direction = answers
+            .choice(keys::MUTATION_DIRECTION)
+            .ok()
+            .and_then(prompts::direction_from_choice)
+            .or_else(|| crisis.suggested_direction())?;
 
         // 3. 过线：唤醒 LLM 发明突变体。
         let request = prompts::invent_mutation(&facts, direction, collapse_risk);

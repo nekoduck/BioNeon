@@ -43,15 +43,25 @@ impl AiState {
     }
 }
 
+/// Jev 的一个 Choice 选项：名字 + 给判别模型看的英文释义。
+///
+/// 真实 Jev 的 Choice 题要求每个选项带一句释义（`criteria`），判别才准；
+/// 剧本 Jev 只认名字，忽略释义。
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChoiceOption {
+    pub name: String,
+    pub description: String,
+}
+
 /// Jev 的三种判断原语。
 #[derive(Debug, Clone, PartialEq)]
 pub enum JevQuestionKind {
     /// 是 / 否判断：返回“是”的校准概率。
     Noul,
-    /// 分档打分：返回选中的档位。
+    /// 分档打分：返回选中的档位。`levels` 是每一档的英文释义，从第 1 档到第 N 档。
     Score { levels: Vec<String> },
     /// 多选一：返回选中的选项。
-    Choice { choices: Vec<String> },
+    Choice { choices: Vec<ChoiceOption> },
 }
 
 /// Fan-Out 里的一个问题。
@@ -71,7 +81,7 @@ impl JevQuestion {
         }
     }
 
-    /// 档位为 `"1"..="max_level"` 的打分题。
+    /// 档位为 `"1"..="max_level"` 的打分题（档位只有编号，没有释义）。
     pub fn score(key: &str, question: &str, max_level: u8) -> Self {
         Self {
             key: key.to_owned(),
@@ -82,12 +92,42 @@ impl JevQuestion {
         }
     }
 
+    /// 每一档都带英文释义的打分题；档位数等于 `levels.len()`。
+    pub fn score_described(key: &str, question: &str, levels: &[&str]) -> Self {
+        Self {
+            key: key.to_owned(),
+            question: question.to_owned(),
+            kind: JevQuestionKind::Score {
+                levels: levels.iter().map(|level| (*level).to_owned()).collect(),
+            },
+        }
+    }
+
+    /// 选项只有名字、没有释义的多选一题（名字同时当释义）。
     pub fn choice(key: &str, question: &str, choices: &[&str]) -> Self {
+        Self::choice_described(
+            key,
+            question,
+            &choices
+                .iter()
+                .map(|name| (*name, *name))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    /// 每个选项都带英文释义的多选一题。
+    pub fn choice_described(key: &str, question: &str, choices: &[(&str, &str)]) -> Self {
         Self {
             key: key.to_owned(),
             question: question.to_owned(),
             kind: JevQuestionKind::Choice {
-                choices: choices.iter().map(|choice| (*choice).to_owned()).collect(),
+                choices: choices
+                    .iter()
+                    .map(|(name, description)| ChoiceOption {
+                        name: (*name).to_owned(),
+                        description: (*description).to_owned(),
+                    })
+                    .collect(),
             },
         }
     }

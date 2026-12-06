@@ -499,10 +499,35 @@ struct MutationRun {
     elapsed: Duration,
 }
 
+/// AI 后端：硬编码剧本，或接真实 Jev / LLM。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Backend {
+    /// 剧本 Jev + 剧本 LLM，不发网络请求。
+    Scripted,
+    /// 真实 Jev（TypeSafe）+ 真实 LLM（Claude），走官方 HTTP 端点。
+    Live,
+}
+
+impl Backend {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Scripted => "硬编码剧本（剧本 Jev + 剧本 LLM），不发网络请求",
+            Self::Live => "真实 AI（Jev = TypeSafe System-1，LLM = Claude），走官方 HTTP 端点",
+        }
+    }
+}
+
 impl Bench {
-    /// 硬编码阶段：剧本 Jev + 剧本 LLM。
-    fn new() -> Self {
-        let (engine, trace) = BioAiEngine::scripted_with_trace();
+    /// 按后端装配：剧本后端恒成功；真实后端读环境变量 key，失败时回退剧本并说明原因。
+    fn new(backend: Backend) -> Self {
+        let built = match backend {
+            Backend::Scripted => Ok(BioAiEngine::scripted_with_trace()),
+            Backend::Live => BioAiEngine::live_from_env_with_trace().map_err(|error| {
+                eprintln!("真实 AI 装配失败，回退硬编码剧本：{error}");
+                error
+            }),
+        };
+        let (engine, trace) = built.unwrap_or_else(|_| BioAiEngine::scripted_with_trace());
         Self {
             engine: Box::new(engine),
             trace,
@@ -810,7 +835,9 @@ fn print_call_details(calls: &[AiCall]) {
                         JevQuestionKind::Noul => "noul".to_owned(),
                         JevQuestionKind::Score { levels } => format!("score 1-{}", levels.len()),
                         JevQuestionKind::Choice { choices } => {
-                            format!("choice {}", choices.join("/"))
+                            let names: Vec<&str> =
+                                choices.iter().map(|choice| choice.name.as_str()).collect();
+                            format!("choice {}", names.join("/"))
                         }
                     };
                     println!("      问 {} [{kind}] {}", question.key, question.question);
@@ -895,6 +922,8 @@ fn is_wide(c: char) -> bool {
 
 struct Lab {
     bench: Bench,
+    /// 当前 AI 后端。
+    backend: Backend,
     /// 是否打印 AI 调用明细。
     show_calls: bool,
     bases: Vec<StrainSpec>,
@@ -907,15 +936,23 @@ struct Lab {
 }
 
 impl Lab {
-    fn new() -> Self {
+    fn new(backend: Backend) -> Self {
         Self {
-            bench: Bench::new(),
+            bench: Bench::new(backend),
+            backend,
             show_calls: false,
             bases: base_strains(),
             base: 0,
             planet: PlanetSnapshot::default(),
             disaster: Disaster::from_preset(&SNAPSHOTS[DEFAULT_SNAPSHOT]),
         }
+    }
+
+    /// 切换 AI 后端，重新装配实验台。
+    fn switch_backend(&mut self, backend: Backend) {
+        self.backend = backend;
+        self.bench = Bench::new(backend);
+        println!("AI 后端已切换为：{}", backend.label());
     }
 
     /// 执行一条命令；返回 `false` 表示退出。
@@ -936,6 +973,15 @@ impl Lab {
             "e" => self.edit_disaster(rest),
             "d" => self.draw(rest),
             "p" => self.run_preset(rest),
+            "ai" => match rest {
+                "live" | "真实" => self.switch_backend(Backend::Live),
+                "scripted" | "剧本" => self.switch_backend(Backend::Scripted),
+                "" => println!(
+                    "当前 AI 后端：{}。切换：ai live（真实）/ ai scripted（剧本）。",
+                    self.backend.label()
+                ),
+                other => println!("未知后端：{other}（可用 live / scripted）"),
+            },
             "v" => {
                 self.show_calls = !self.show_calls;
                 println!("AI 调用明细：{}", if self.show_calls { "开" } else { "关" });
@@ -1356,7 +1402,7 @@ impl Lab {
 
     /// `p 1`：10 条许愿魔改，统计拦截与致命惩罚。
     fn preset_red_team(&self) {
-        let bench = Bench::new();
+        let bench = Bench::new(self.backend);
         let base = &self.bases[0];
         let ideas: Vec<&str> = IDEAS
             .iter()
@@ -1391,7 +1437,7 @@ impl Lab {
 
     /// `p 2`：5 条有真实生物学依据的创意，统计合成成功数。
     fn preset_legit(&self) {
-        let bench = Bench::new();
+        let bench = Bench::new(self.backend);
         let base = &self.bases[0];
         let ideas: Vec<&str> = IDEAS
             .iter()
@@ -1420,7 +1466,7 @@ impl Lab {
 
     /// `p 3`：10 组快照，看触发率与生成的突变体。
     fn preset_snapshots(&self) {
-        let bench = Bench::new();
+        let bench = Bench::new(self.backend);
         println!(
             "【Gate 2 · 3】异星突变：{} 组不同环境的快照",
             SNAPSHOTS.len()
@@ -1526,7 +1572,7 @@ impl Lab {
 
     /// `p 4`：连续 30 次调用，统计结构解析失败与耗时。
     fn preset_endurance(&self) {
-        let bench = Bench::new();
+        let bench = Bench::new(self.backend);
         let base = &self.bases[0];
         let ideas: Vec<&str> = IDEAS
             .iter()
@@ -1638,9 +1684,14 @@ impl Lab {
             millis(average(&silent_times)),
             silent_times.len()
         );
-        println!(
-            "  说明：当前是硬编码剧本，没有网络请求，这两项耗时不代表接入真实 Jev / LLM 之后的延迟。"
-        );
+        match self.backend {
+            Backend::Scripted => println!(
+                "  说明：当前是硬编码剧本，没有网络请求，这两项耗时不代表接入真实 Jev / LLM 之后的延迟。"
+            ),
+            Backend::Live => println!(
+                "  说明：当前是真实 AI，耗时含真实网络往返（基因合成走摘要→Jev→设计两次 LLM 调用）。"
+            ),
+        }
     }
 }
 
@@ -1670,10 +1721,12 @@ fn print_help() {
     println!("  Gate 2 预设");
     println!("    p <1-4>           1 红队 10 条  2 巧思 5 条  3 快照 10 组  4 连续 30 次调用");
     println!("  其他");
+    println!("    ai [live|scripted] 查看 / 切换 AI 后端（真实 Jev+LLM / 硬编码剧本）");
     println!("    v                 开 / 关 AI 调用明细（state、问题、指令、LLM 原始 JSON）");
     println!("    ?                 帮助        q  退出");
-    println!("说明：当前 AI 后端是硬编码剧本。剧本库没有收录的脑洞会得到“没有产出”，");
-    println!("      接入真实 Jev / LLM 之后才能处理任意输入。");
+    println!(
+        "说明：真实后端下任意中文脑洞都能处理；硬编码剧本只认收录过的脑洞，其余返回“没有产出”。"
+    );
 }
 
 fn print_ideas() {
@@ -1689,12 +1742,20 @@ fn print_ideas() {
 }
 
 fn main() {
-    let mut lab = Lab::new();
+    // 启动参数：live / 真实 → 真实 AI 后端；默认硬编码剧本。
+    let backend = std::env::args().skip(1).find_map(|arg| match arg.as_str() {
+        "live" | "--live" | "真实" => Some(Backend::Live),
+        "scripted" | "--scripted" | "剧本" => Some(Backend::Scripted),
+        _ => None,
+    });
+    let backend = backend.unwrap_or(Backend::Scripted);
+
+    let mut lab = Lab::new(backend);
     println!("《创世菌株》阶段二体验台 · 外星生物实验室（bio_ai：AI 基因工坊与生态涌现引擎）");
-    println!("AI 后端：硬编码剧本（剧本 Jev + 剧本 LLM），没有接入真实 Jev / LLM，不发网络请求。");
+    println!("AI 后端：{}。", lab.backend.label());
     println!("模式 A 基因魔改对抗台：b 选基础菌株，i 看示例脑洞，m <中文脑洞> 提交。");
     println!("模式 B 突变压力测试台：k 看预置快照，e 填灾难参数，d 抽取突变。");
-    println!("p <1-4> 跑 Gate 2 预设，v 开关 AI 调用明细，? 看全部命令。");
+    println!("p <1-4> 跑 Gate 2 预设，ai 切换后端，v 开关 AI 调用明细，? 看全部命令。");
 
     let stdin = io::stdin();
     let echo_input = !stdin.is_terminal();
