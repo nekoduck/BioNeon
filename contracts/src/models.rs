@@ -253,7 +253,7 @@ pub struct FinanceReport {
     pub vc_funding_musd: f64,
     /// 公众众筹。
     pub public_funding_musd: f64,
-    /// 对赌违约扣款。
+    /// 对赌违约扣款：回合结算时直接划走的部分。经质询谈下来的追回额记在质询结果里，不在这里。
     pub covenant_penalty_musd: f64,
     pub cash_after_musd: f64,
     pub public_hype_delta: f64,
@@ -376,7 +376,7 @@ pub enum Scientist {
     DrVance,
 }
 
-/// Jev 对回合末地球舆情 / 资本 / 团队的单次 Fan-Out 评估结果。
+/// Jev 对回合末地球舆情 / 资本 / 团队的单次 Fan-Out 评估结果：原始分，未经 Code 加工。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EarthJevVerdict {
     /// Score 1-10：公众兴奋度。
@@ -396,19 +396,17 @@ pub struct EarthJevVerdict {
     pub team_conflict: f64,
 }
 
-/// 危机类型。
+/// 危机类型：由谁来质询。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CrisisKind {
-    /// VC 对赌质询。
+    /// ApexVC 对赌质询，质询方是 VC 合伙人。
     VcCovenantReview,
-    /// 政府听证会。
+    /// 政府听证会，质询方是听证主席。
     GovHearing,
-    /// 媒体暴雷。
-    MediaScandal,
 }
 
-/// 危机听证会 / 质询的上下文。
+/// 危机听证会 / 质询的上下文：一轮交锋需要的全部信息都在这里，引擎自己不记状态。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CrisisContext {
     pub turn: u32,
@@ -417,7 +415,9 @@ pub struct CrisisContext {
     pub round: u8,
     /// 最多几轮（MVP：1~2）。
     pub max_rounds: u8,
-    /// 质询方开场白。
+    /// 本场的筹码（百万美元）：对赌质询是 VC 要追回的金额，听证会是被冻结待议的拨款。
+    pub stake_musd: f64,
+    /// 质询方本轮的发问：第 1 轮是开场白，之后是上一轮回复里的追问。
     pub opening_zh: String,
     /// 从账本切片出来、锁死的客观事实。
     pub facts_en: Vec<String>,
@@ -425,20 +425,27 @@ pub struct CrisisContext {
     pub pinned_memories: Vec<String>,
 }
 
+/// Jev 对一轮辩护的评估：原始分，未经 Code 加工。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct HearingJevVerdict {
+    /// Score 1-5：辩护说服力。
+    pub persuasiveness: u8,
+    /// Score 1-5：诚实度。
+    pub honesty: u8,
+}
+
 /// 一轮听证 / 质询交锋的结果。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HearingRoundResult {
-    /// Jev Score 1-5：辩护说服力。
-    pub persuasiveness: u8,
-    /// Jev Score 1-5：诚实度。
-    pub honesty: u8,
-    /// 折算后的拨款 / 宽限系数。
+    /// Jev 原始评估；Jev 没能给出评估时为 `None`，这一轮不算数。
+    pub verdict: Option<HearingJevVerdict>,
+    /// 这一轮折算出的拨款 / 宽限系数 (0-1)。本场结束时按它结算，没结束时只是参考。
     pub funding_multiplier: f64,
     /// LLM 扮演的 VC 合伙人 / 听证主席回复。
     pub reply_zh: String,
-    /// 本场危机是否结束。
-    pub concluded: bool,
-    /// 结算后的地球快照。
+    /// 下一轮的上下文（已带上这一轮的交锋）；本场结束时为 `None`。
+    pub next_round: Option<CrisisContext>,
+    /// 结算后的地球快照；本场没结束时与传入的一致。
     pub earth: EarthSnapshot,
     pub events: Vec<WorldEvent>,
 }
@@ -449,7 +456,8 @@ pub struct TurnEarthOutcome {
     /// 结算后的地球快照。
     pub earth: EarthSnapshot,
     pub finance: FinanceReport,
-    pub verdict: EarthJevVerdict,
+    /// Jev 原始评估；Jev 没能给出评估时为 `None`，这一年只结算固定收支。
+    pub verdict: Option<EarthJevVerdict>,
     /// 2 条不同立场的新闻头条 + 1 条尖锐评论。
     pub headlines_zh: Vec<String>,
     /// 科学家内部反馈（未触发时为 `None`）。
