@@ -1,0 +1,321 @@
+//! 回合结算前由 Code 先算好的事实（“先算后判”）：这一年星球的变化量、地球账本现状、
+//! 承诺的到期情况、对赌的累计进度。Jev 读这些事实作判断，不负责加减和日期比较。
+//!
+//! 接口只给了当年的变化量（`PlanetDelta`），没有星球的绝对值，所以这里的事实全是“这一年变了多少”。
+
+use contracts::{EarthSnapshot, PlanetDelta};
+
+use crate::ledger::{self, CovenantPace, CovenantTerms, PromiseMemory, PromiseRecord};
+use crate::policy;
+use crate::ports::AiState;
+use crate::prompts::keys;
+
+/// 承诺账本里的一条。
+#[derive(Debug, Clone, PartialEq)]
+pub enum PromiseEntry {
+    /// Code 写的格式，读得出期限。
+    Tracked(PromiseRecord),
+    /// 别处手写的条目：原样交给 AI，不做倒计时。
+    Opaque(String),
+}
+
+/// 当前的对赌条款。
+#[derive(Debug, Clone, PartialEq)]
+pub enum CovenantView {
+    None,
+    /// Code 写的格式；进度已经计入这一年的宜居指数变化。
+    Tracked(CovenantTerms),
+    /// 别处手写的条款：原样交给 AI，不做倒计时。
+    Opaque(String),
+}
+
+/// 一个回合的事实。
+#[derive(Debug, Clone, PartialEq)]
+pub struct TurnFacts {
+    pub turn: u32,
+    pub temp_change_c: f64,
+    pub o2_change: f64,
+    pub ch4_change: f64,
+    pub toxin_change: f64,
+    pub radiation_change: f64,
+    pub soil_change: f64,
+    pub native_change: f64,
+    pub habitability_change: f64,
+    /// 工程菌总生物量：这一年之前 / 之后。
+    pub engineered_before: f64,
+    pub engineered_after: f64,
+    /// 这一年死绝的菌株。
+    pub wiped_out: Vec<String>,
+    /// 结算前的地球账本。
+    pub earth: EarthSnapshot,
+    pub promises: Vec<PromiseEntry>,
+    pub covenant: CovenantView,
+    pub memories: Vec<String>,
+}
+
+impl TurnFacts {
+    pub fn compute(earth: &EarthSnapshot, delta: &PlanetDelta, pinned_memories: &[String]) -> Self {
+        let covenant = match earth.active_covenant.trim() {
+            "" => CovenantView::None,
+            line => match CovenantTerms::parse(line) {
+                Some(mut terms) => {
+                    // 对赌看的是签署之后的累计提升：签署当年不算。
+                    if delta.turn > terms.signed_turn {
+                        terms.progress += delta.habitability;
+                    }
+                    CovenantView::Tracked(terms)
+                }
+                None => CovenantView::Opaque(line.to_owned()),
+            },
+        };
+        let promises = earth
+            .promised_milestones
+            .iter()
+            .map(|line| match PromiseRecord::parse(line) {
+                Some(record) => PromiseEntry::Tracked(record),
+                None => PromiseEntry::Opaque(line.clone()),
+            })
+            .collect();
+        Self {
+            turn: delta.turn,
+            temp_change_c: delta.temp_c,
+            o2_change: delta.o2_pct,
+            ch4_change: delta.ch4_pct,
+            toxin_change: delta.toxin_idx,
+            radiation_change: delta.radiation_idx,
+            soil_change: delta.soil_fertility,
+            native_change: delta.native_biomass,
+            habitability_change: delta.habitability,
+            engineered_before: delta.strain_biomass.iter().map(|s| s.before).sum(),
+            engineered_after: delta.strain_biomass.iter().map(|s| s.after).sum(),
+            wiped_out: delta
+                .strain_biomass
+                .iter()
+                .filter(|strain| strain.before > 0.0 && strain.after <= 0.0)
+                .map(|strain| strain.strain_id.clone())
+                .collect(),
+            earth: earth.clone(),
+            promises,
+            covenant,
+            memories: pinned_memories.to_vec(),
+        }
+    }
+
+    /// 工程菌总生物量的相对变化（%）；之前没有工程菌时为 0。
+    pub fn engineered_change_pct(&self) -> f64 {
+        if self.engineered_before > 0.0 {
+            (self.engineered_after - self.engineered_before) / self.engineered_before * 100.0
+        } else {
+            0.0
+        }
+    }
+
+    /// 现金按固定开销还能撑几个回合。
+    pub fn runway_turns(&self) -> u32 {
+        if self.earth.burn_rate_musd <= 0.0 || self.earth.cash_musd <= 0.0 {
+            return 0;
+        }
+        // 两者都是正数，商向下取整后落在 u32 范围内才有意义；溢出按上限算。
+        (self.earth.cash_musd / self.earth.burn_rate_musd)
+            .floor()
+            .min(f64::from(u32::MAX)) as u32
+    }
+
+    /// 期限已到、还没结账的承诺。
+    pub fn due_promises(&self) -> Vec<&PromiseRecord> {
+        self.promises
+            .iter()
+            .filter_map(|entry| match entry {
+                PromiseEntry::Tracked(record) if record.is_due(self.turn) => Some(record),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// 对赌进度相对工期的快慢；没有对赌或条款读不出时为 `None`。
+    pub fn covenant_pace(&self) -> Option<CovenantPace> {
+        match &self.covenant {
+            CovenantView::Tracked(terms) => {
+                Some(terms.pace(self.turn, policy::COVENANT_ON_TRACK_SHARE))
+            }
+            _ => None,
+        }
+    }
+
+    /// 这一年星球变化的英文简述。
+    pub fn planet_brief_en(&self) -> String {
+        let mut parts = Vec::new();
+        push_move(&mut parts, "Temp", self.temp_change_c, "C", 1);
+        push_move(&mut parts, "O2", self.o2_change, " points", 2);
+        push_move(&mut parts, "CH4", self.ch4_change, " points", 2);
+        push_move(&mut parts, "toxicity", self.toxin_change, " points", 1);
+        push_move(&mut parts, "radiation", self.radiation_change, " points", 1);
+        push_move(&mut parts, "soil fertility", self.soil_change, " points", 1);
+        push_move(
+            &mut parts,
+            "habitability",
+            self.habitability_change,
+            " points",
+            1,
+        );
+        push_move(&mut parts, "native biomass", self.native_change, "", 1);
+        if self.engineered_before > 0.0 {
+            let pct = self.engineered_change_pct();
+            if pct.abs() >= 0.5 {
+                let verb = if pct > 0.0 { "rose" } else { "fell" };
+                parts.push(format!(
+                    "engineered biomass {verb} {:.0}% ({:.1} -> {:.1})",
+                    pct.abs(),
+                    self.engineered_before,
+                    self.engineered_after
+                ));
+            }
+        } else if self.engineered_after > 0.0 {
+            parts.push(format!(
+                "engineered biomass established ({:.1})",
+                self.engineered_after
+            ));
+        }
+        if !self.wiped_out.is_empty() {
+            parts.push(format!("strains wiped out: {}", self.wiped_out.join(", ")));
+        }
+        if parts.is_empty() {
+            "No measurable change this year.".to_owned()
+        } else {
+            format!("{}.", parts.join("; "))
+        }
+    }
+
+    /// 地球账本现状的英文简述。
+    pub fn ledger_brief_en(&self) -> String {
+        format!(
+            "cash {:.0} M$, burning {:.0} M$ per turn (about {} turns of runway); public hype \
+             {:.0}/100; public and investor expectation {:.0}/100; government trust {:.0}/100; \
+             VC patience {:.0}/100",
+            self.earth.cash_musd,
+            self.earth.burn_rate_musd,
+            self.runway_turns(),
+            self.earth.public_hype,
+            self.earth.hype_expectation,
+            self.earth.gov_trust,
+            self.earth.vc_patience,
+        )
+    }
+
+    /// 承诺账本的英文简述：每条承诺的期限状态已由 Code 比好。
+    pub fn promises_brief_en(&self) -> String {
+        join_or_none(self.promises.iter().map(|entry| match entry {
+            PromiseEntry::Tracked(record) => record.brief_en(self.turn),
+            PromiseEntry::Opaque(line) => line.clone(),
+        }))
+    }
+
+    /// 本回合到期的承诺。
+    pub fn due_promises_brief_en(&self) -> String {
+        join_or_none(
+            self.due_promises()
+                .into_iter()
+                .map(|record| format!("made at turn {}: {}", record.made_turn, record.claim_en)),
+        )
+    }
+
+    /// 对赌条款的英文简述。
+    pub fn covenant_brief_en(&self) -> String {
+        match &self.covenant {
+            CovenantView::None => keys::NONE.to_owned(),
+            CovenantView::Tracked(terms) => terms.brief_en(
+                self.turn,
+                terms.pace(self.turn, policy::COVENANT_ON_TRACK_SHARE),
+            ),
+            CovenantView::Opaque(line) => line.clone(),
+        }
+    }
+
+    /// 对赌进度的一个词：供 Jev 直接读。
+    pub fn covenant_pace_en(&self) -> &'static str {
+        match &self.covenant {
+            CovenantView::None => keys::NONE,
+            CovenantView::Tracked(terms) => terms
+                .pace(self.turn, policy::COVENANT_ON_TRACK_SHARE)
+                .name(),
+            CovenantView::Opaque(_) => keys::UNREADABLE,
+        }
+    }
+
+    /// 核心记忆的英文简述。承诺后面跟着的中文原话不在其中：那是留给 LLM 引用的，Jev 只读英文。
+    pub fn memories_brief_en(&self) -> String {
+        join_or_none(
+            self.memories
+                .iter()
+                .map(|memory| ledger::without_quote(memory).to_owned()),
+        )
+    }
+
+    /// 本回合到期的承诺里，核心记忆还留着原话的那些：`T1: “原话”`。只给 LLM。
+    pub fn due_promise_quotes_zh(&self) -> String {
+        join_or_none(self.due_promises().into_iter().filter_map(|record| {
+            PromiseMemory::find(&self.memories, record)
+                .map(|memory| ledger::quote_line(memory.made_turn, &memory.quote_zh))
+        }))
+    }
+
+    /// 写成给 Jev 的英文 state。带数字的条目每条只有一个数，方便按键取用。
+    pub fn to_state(&self) -> AiState {
+        AiState::new()
+            .with(keys::TURN, self.turn.to_string())
+            .with(keys::PLANET_DELTA, self.planet_brief_en())
+            .with(keys::TEMP_CHANGE_C, number(self.temp_change_c, 1))
+            .with(keys::O2_CHANGE, number(self.o2_change, 2))
+            .with(keys::CH4_CHANGE, number(self.ch4_change, 2))
+            .with(
+                keys::HABITABILITY_CHANGE,
+                number(self.habitability_change, 1),
+            )
+            .with(
+                keys::ENGINEERED_CHANGE_PCT,
+                number(self.engineered_change_pct(), 0),
+            )
+            .with(keys::NATIVE_CHANGE, number(self.native_change, 1))
+            .with(keys::EARTH_LEDGER, self.ledger_brief_en())
+            .with(keys::PUBLIC_HYPE, number(self.earth.public_hype, 0))
+            .with(
+                keys::HYPE_EXPECTATION,
+                number(self.earth.hype_expectation, 0),
+            )
+            .with(keys::GOV_TRUST, number(self.earth.gov_trust, 0))
+            .with(keys::VC_PATIENCE, number(self.earth.vc_patience, 0))
+            .with(keys::PAST_PROMISES, self.promises_brief_en())
+            .with(keys::PROMISES_DUE_NOW, self.due_promises_brief_en())
+            .with(keys::VC_COVENANT, self.covenant_brief_en())
+            .with(keys::COVENANT_PACE, self.covenant_pace_en())
+            .with(keys::CORE_MEMORIES, self.memories_brief_en())
+    }
+}
+
+/// 一项指标这一年的升降；变化小到在给定精度下显示为 0 的不写。
+fn push_move(parts: &mut Vec<String>, label: &str, change: f64, unit: &str, decimals: usize) {
+    let shown = format!("{:.decimals$}", change.abs());
+    if shown.chars().all(|c| c == '0' || c == '.') {
+        return;
+    }
+    let verb = if change > 0.0 { "rose" } else { "fell" };
+    parts.push(format!("{label} {verb} {shown}{unit}"));
+}
+
+/// 给定小数位的数字；四舍五入后是 0 的不带负号。
+pub fn number(value: f64, decimals: usize) -> String {
+    let shown = format!("{value:.decimals$}");
+    match shown.strip_prefix('-') {
+        Some(rest) if rest.chars().all(|c| c == '0' || c == '.') => rest.to_owned(),
+        _ => shown,
+    }
+}
+
+fn join_or_none(items: impl Iterator<Item = String>) -> String {
+    let items: Vec<String> = items.collect();
+    if items.is_empty() {
+        keys::NONE.to_owned()
+    } else {
+        items.join(" | ")
+    }
+}

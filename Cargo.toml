@@ -4,8 +4,10 @@ members = [
     "contracts",              # [底座 / Day 0 冻结] 数据契约 + 接口 trait
     "modules/eco_sim",        # [阶段一] 行星生态与物理仿真沙盒
     "modules/bio_ai",         # [阶段二] AI 基因工坊与生态涌现引擎
+    "modules/earth_ai",       # [阶段三] 地球资本、舆论与博弈剧场
     "harnesses/play_eco_sim", # [Gate 1 验收台] 终端人工体验台
     "harnesses/play_bio_ai",  # [Gate 2 验收台] 外星生物实验室
+    "harnesses/play_earth_ai", # [Gate 3 验收台] 硅谷画饼与危机公关文字模拟器
 ]
 
 [workspace.package]
@@ -18,6 +20,7 @@ publish = false # 商业闭源项目：禁止误发布到 crates.io
 contracts = { path = "contracts" }
 eco_sim = { path = "modules/eco_sim" }
 bio_ai = { path = "modules/bio_ai" }
+earth_ai = { path = "modules/earth_ai" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 libm = "0.2"
