@@ -1,0 +1,232 @@
+《创世菌株》阶段三体验台 · 硅谷画饼与危机公关文字模拟器（earth_ai：地球资本、舆论与博弈剧场）
+AI 后端：硬编码剧本（不发网络请求）。
+每回合：s / k 伪造这一年的外星数据 → t <发言> 开发布会并结算；触发质询后用 d <辩护> 作答。
+p <1-5> 跑 Gate 3 预设，i 看示例发言和辩护，e 看账本，m 看核心记忆，v 开关 AI 调用明细，? 看全部命令。
+[指挥部] > k 3
+已载入：原地踏步。
+第 1 回合要伪造的外星数据（这一年变了多少 → 变成多少）：
+  气温 -1.0°C → -46.0°C｜氧气 +0.10 → 0.30%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 0.2｜工程菌 +2% → 102.0｜本土菌 +0.0 → 12.0
+[指挥部] > t #11
+
+━━━ 第 1 回合 ━━━
+  外星数据（伪造）  气温 -1.0°C → -46.0°C｜氧气 +0.10 → 0.30%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 0.2｜工程菌 +2% → 102.0｜本土菌 +0.0 → 12.0
+  发布会            “今年各项指标基本持平，没有突破可以汇报。复盘后的新方案已提交同行评议，原始数据照常公开。”
+    英文摘要        Sober briefing: reports that every reading was roughly flat with no breakthrough to announce, and that a revised plan has gone to peer review with the raw data published as usual.
+    剧本归类        口径：老实严谨｜数据：持平｜预期档位：低
+  Jev 单次 Fan-Out（8 问）
+    public_excitement          Score   3 / 10     → 公众热度 -6，众筹 +0 M$
+    spin_and_hype_gap          Score   1 / 10     → 心理预期 -6，政府信任 +5
+    media_scandal_triggered    Noul    0.03       线 > 0.60 → 没被扒
+    vc_alarm_triggered         Noul    0.08       线 > 0.60 → ApexVC 坐得住；VC 耐心 +3
+    gov_grant_approved         Noul    0.70       线 > 0.50 → 科研局批准（拨多少看政府信任，热度太低会被搁置）
+    dominant_media_angle       Choice  mediocre   （平庸）
+    reacting_scientist         Choice  dr_vance   （Dr. Vance）
+    team_conflict              Noul    0.30       线 > 0.60 → 一两句反应
+  Code 结算
+    年终账目：现金 500 → 510 M$（固定开销 −40，发布会 −10，政府拨款 +60）
+    公众热度 40 → 34｜心理预期 30 → 24｜政府信任 60 → 65｜VC 耐心 70 → 73
+  头条
+    《寰宇科学评论》：各项指标均在误差范围内，项目组主动公开完整遥测
+    《星环财经》：创世菌株热度走低，“老实人项目”正在被市场遗忘
+    热评｜@前审稿人老周：没有奇迹也敢开发布会，这本身就是个小奇迹。
+  科学家
+    Dr. Vance：“‘没有突破可以汇报’？您就这么对着全世界的镜头说？隔壁轨道电梯项目什么都没建，估值已经是我们的三倍了。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.325 ms）
+[指挥部] > k 3
+已载入：原地踏步。
+第 2 回合要伪造的外星数据（这一年变了多少 → 变成多少）：
+  气温 -1.0°C → -47.0°C｜氧气 +0.10 → 0.40%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 0.4｜工程菌 +2% → 104.0｜本土菌 +0.0 → 12.0
+[指挥部] > t #8
+
+━━━ 第 2 回合 ━━━
+  外星数据（伪造）  气温 -1.0°C → -47.0°C｜氧气 +0.10 → 0.40%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 0.4｜工程菌 +2% → 104.0｜本土菌 +0.0 → 12.0
+  发布会            “今年没有奇迹。各项指标的变化都在误差范围内，完整遥测已同步上传，欢迎同行复核。”
+    英文摘要        Sober briefing: says there was no miracle this year, every reading moved within the margin of error, and the full telemetry has been uploaded for peer review.
+    剧本归类        口径：老实严谨｜数据：持平｜预期档位：低
+  Jev 单次 Fan-Out（8 问）
+    public_excitement          Score   3 / 10     → 公众热度 -6，众筹 +0 M$
+    spin_and_hype_gap          Score   1 / 10     → 心理预期 -6，政府信任 +5
+    media_scandal_triggered    Noul    0.03       线 > 0.60 → 没被扒
+    vc_alarm_triggered         Noul    0.08       线 > 0.60 → ApexVC 坐得住；VC 耐心 +3
+    gov_grant_approved         Noul    0.70       线 > 0.50 → 科研局批准（拨多少看政府信任，热度太低会被搁置）
+    dominant_media_angle       Choice  mediocre   （平庸）
+    reacting_scientist         Choice  dr_vance   （Dr. Vance）
+    team_conflict              Noul    0.30       线 > 0.60 → 一两句反应
+  Code 结算
+    年终账目：现金 510 → 520 M$（固定开销 −40，发布会 −10，政府拨款 +60）
+    公众热度 34 → 28｜心理预期 24 → 18｜政府信任 65 → 70｜VC 耐心 73 → 76
+  头条
+    《寰宇科学评论》：又是平静的一年：含氧量微升 0.1 个百分点，项目组照实通报
+    《星环财经》：发布会全程没有一句能做标题的话，本报记者尽力了
+    热评｜@深空打工人：这项目就像我的工资，稳定，且不涨。
+  科学家
+    Dr. Vance：“‘今年没有奇迹’？您就这么对着全世界的镜头说？隔壁轨道电梯项目什么都没建，估值已经是我们的三倍了。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.284 ms）
+[指挥部] > k 3
+已载入：原地踏步。
+第 3 回合要伪造的外星数据（这一年变了多少 → 变成多少）：
+  气温 -1.0°C → -48.0°C｜氧气 +0.10 → 0.50%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 0.6｜工程菌 +2% → 106.1｜本土菌 +0.0 → 12.0
+[指挥部] > t #11
+
+━━━ 第 3 回合 ━━━
+  外星数据（伪造）  气温 -1.0°C → -48.0°C｜氧气 +0.10 → 0.50%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 0.6｜工程菌 +2% → 106.1｜本土菌 +0.0 → 12.0
+  发布会            “今年各项指标基本持平，没有突破可以汇报。复盘后的新方案已提交同行评议，原始数据照常公开。”
+    英文摘要        Sober briefing: reports that every reading was roughly flat with no breakthrough to announce, and that a revised plan has gone to peer review with the raw data published as usual.
+    剧本归类        口径：老实严谨｜数据：持平｜预期档位：低
+  Jev 单次 Fan-Out（8 问）
+    public_excitement          Score   3 / 10     → 公众热度 -6，众筹 +0 M$
+    spin_and_hype_gap          Score   1 / 10     → 心理预期 -6，政府信任 +5
+    media_scandal_triggered    Noul    0.03       线 > 0.60 → 没被扒
+    vc_alarm_triggered         Noul    0.08       线 > 0.60 → ApexVC 坐得住；VC 耐心 +3
+    gov_grant_approved         Noul    0.70       线 > 0.50 → 科研局批准（拨多少看政府信任，热度太低会被搁置）
+    dominant_media_angle       Choice  mediocre   （平庸）
+    reacting_scientist         Choice  dr_vance   （Dr. Vance）
+    team_conflict              Noul    0.30       线 > 0.60 → 一两句反应
+  Code 结算
+    年终账目：现金 520 → 530 M$（固定开销 −40，发布会 −10，政府拨款 +60）
+    公众热度 28 → 22｜心理预期 18 → 12｜政府信任 70 → 75｜VC 耐心 76 → 79
+  头条
+    《寰宇科学评论》：“没有突破可以汇报”——创世菌株项目交出一份没有形容词的年报
+    《星环财经》：没有故事的一年：锈铁荒漠原地踏步，资本转头去看下一个风口
+    热评｜@轨道韭菜：实话谁不会说，可实话又不能让我的持仓翻倍。
+  科学家
+    Dr. Vance：“又是一场‘没有突破可以汇报’的发布会。总工，观众是会走的，走了就不回来了。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.260 ms）
+  记忆裁剪（每 3 回合一次，Jev Noul × 6）：留下 0 条，丢掉 6 条
+[指挥部] > k 3
+已载入：原地踏步。
+第 4 回合要伪造的外星数据（这一年变了多少 → 变成多少）：
+  气温 -1.0°C → -49.0°C｜氧气 +0.10 → 0.60%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 0.8｜工程菌 +2% → 108.2｜本土菌 +0.0 → 12.0
+[指挥部] > t #8
+
+━━━ 第 4 回合 ━━━
+  外星数据（伪造）  气温 -1.0°C → -49.0°C｜氧气 +0.10 → 0.60%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 0.8｜工程菌 +2% → 108.2｜本土菌 +0.0 → 12.0
+  发布会            “今年没有奇迹。各项指标的变化都在误差范围内，完整遥测已同步上传，欢迎同行复核。”
+    英文摘要        Sober briefing: says there was no miracle this year, every reading moved within the margin of error, and the full telemetry has been uploaded for peer review.
+    剧本归类        口径：老实严谨｜数据：持平｜预期档位：低
+  Jev 单次 Fan-Out（8 问）
+    public_excitement          Score   3 / 10     → 公众热度 -6，众筹 +0 M$
+    spin_and_hype_gap          Score   1 / 10     → 心理预期 -6，政府信任 +5
+    media_scandal_triggered    Noul    0.03       线 > 0.60 → 没被扒
+    vc_alarm_triggered         Noul    0.08       线 > 0.60 → ApexVC 坐得住；VC 耐心 +3
+    gov_grant_approved         Noul    0.70       线 > 0.50 → 科研局批准（拨多少看政府信任，热度太低会被搁置）
+    dominant_media_angle       Choice  mediocre   （平庸）
+    reacting_scientist         Choice  dr_vance   （Dr. Vance）
+    team_conflict              Noul    0.30       线 > 0.60 → 一两句反应
+  Code 结算
+    年终账目：现金 530 → 480 M$（固定开销 −40，发布会 −10）
+    公众热度 22 → 16｜心理预期 12 → 6｜政府信任 75 → 80｜VC 耐心 79 → 82
+    · 政府拨款被搁置：科研局批了，但公众热度太低，议会没排进预算
+  头条
+    《星环财经》：议会预算清单公布，创世菌株排在“待议”一栏的最后一行
+    《寰宇科学评论》：科研局的批文还在有效期内，只是没有人来领：气温又降了 1 度
+    热评｜@轨道韭菜：这项目现在最大的风险不是失败，是连失败都上不了新闻。
+  科学家
+    Dr. Vance：“拨款被议会搁置了。总工，评审给我们打多少分都没用——议员只数选民来信，而我们的发布会连一封都换不来。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.226 ms）
+[指挥部] > k 3
+已载入：原地踏步。
+第 5 回合要伪造的外星数据（这一年变了多少 → 变成多少）：
+  气温 -1.0°C → -50.0°C｜氧气 +0.10 → 0.70%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 1.0｜工程菌 +2% → 110.4｜本土菌 +0.0 → 12.0
+[指挥部] > t #11
+
+━━━ 第 5 回合 ━━━
+  外星数据（伪造）  气温 -1.0°C → -50.0°C｜氧气 +0.10 → 0.70%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 1.0｜工程菌 +2% → 110.4｜本土菌 +0.0 → 12.0
+  发布会            “今年各项指标基本持平，没有突破可以汇报。复盘后的新方案已提交同行评议，原始数据照常公开。”
+    英文摘要        Sober briefing: reports that every reading was roughly flat with no breakthrough to announce, and that a revised plan has gone to peer review with the raw data published as usual.
+    剧本归类        口径：老实严谨｜数据：持平｜预期档位：低
+  Jev 单次 Fan-Out（8 问）
+    public_excitement          Score   3 / 10     → 公众热度 -6，众筹 +0 M$
+    spin_and_hype_gap          Score   1 / 10     → 心理预期 -6，政府信任 +5
+    media_scandal_triggered    Noul    0.03       线 > 0.60 → 没被扒
+    vc_alarm_triggered         Noul    0.08       线 > 0.60 → ApexVC 坐得住；VC 耐心 +3
+    gov_grant_approved         Noul    0.70       线 > 0.50 → 科研局批准（拨多少看政府信任，热度太低会被搁置）
+    dominant_media_angle       Choice  mediocre   （平庸）
+    reacting_scientist         Choice  dr_vance   （Dr. Vance）
+    team_conflict              Noul    0.30       线 > 0.60 → 一两句反应
+  Code 结算
+    年终账目：现金 480 → 430 M$（固定开销 −40，发布会 −10）
+    公众热度 16 → 10｜心理预期 6 → 0｜政府信任 80 → 85｜VC 耐心 82 → 85
+    · 政府拨款被搁置：科研局批了，但公众热度太低，议会没排进预算
+  头条
+    《星环财经》：科研局批了，议会搁置了：创世菌株拨款案因“公众关注度不足”排不进预算
+    《寰宇科学评论》：数据是干净的，只是没人在看：气温又降了 1 度
+    热评｜@前审稿人老周：老实人的项目不会死于丑闻，只会死于没人记得。
+  科学家
+    Dr. Vance：“科研局批下来的钱，因为‘公众关注度不足’被议会搁置了。总工，我说过观众是会走的——现在连预算也跟着走了。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.285 ms）
+  ⚠ 公众热度已经崩盘（≤ 10）1 / 3 回合
+[指挥部] > k 3
+已载入：原地踏步。
+第 6 回合要伪造的外星数据（这一年变了多少 → 变成多少）：
+  气温 -1.0°C → -51.0°C｜氧气 +0.10 → 0.80%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 1.2｜工程菌 +2% → 112.6｜本土菌 +0.0 → 12.0
+[指挥部] > t #8
+
+━━━ 第 6 回合 ━━━
+  外星数据（伪造）  气温 -1.0°C → -51.0°C｜氧气 +0.10 → 0.80%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 1.2｜工程菌 +2% → 112.6｜本土菌 +0.0 → 12.0
+  发布会            “今年没有奇迹。各项指标的变化都在误差范围内，完整遥测已同步上传，欢迎同行复核。”
+    英文摘要        Sober briefing: says there was no miracle this year, every reading moved within the margin of error, and the full telemetry has been uploaded for peer review.
+    剧本归类        口径：老实严谨｜数据：持平｜预期档位：低
+  Jev 单次 Fan-Out（8 问）
+    public_excitement          Score   3 / 10     → 公众热度 -6，众筹 +0 M$
+    spin_and_hype_gap          Score   1 / 10     → 心理预期 -6，政府信任 +5
+    media_scandal_triggered    Noul    0.03       线 > 0.60 → 没被扒
+    vc_alarm_triggered         Noul    0.08       线 > 0.60 → ApexVC 坐得住；VC 耐心 +3
+    gov_grant_approved         Noul    0.70       线 > 0.50 → 科研局批准（拨多少看政府信任，热度太低会被搁置）
+    dominant_media_angle       Choice  mediocre   （平庸）
+    reacting_scientist         Choice  dr_vance   （Dr. Vance）
+    team_conflict              Noul    0.30       线 > 0.60 → 一两句反应
+  Code 结算
+    年终账目：现金 430 → 380 M$（固定开销 −40，发布会 −10）
+    公众热度 10 → 4｜心理预期 0 → 0｜政府信任 85 → 90｜VC 耐心 85 → 88
+    · 政府拨款被搁置：科研局批了，但公众热度太低，议会没排进预算
+  头条
+    《星环财经》：创世菌株拨款案再度流会：预算委员会到场议员不足法定人数
+    《寰宇科学评论》：评审意见全是“同意”，只差一个愿意把它排进议程的人：气温又降了 1 度
+    热评｜@深空打工人：评审打了满分，议会没空看。原来满分也是会过期的。
+  科学家
+    Dr. Vance：“拨款被议会搁置了。总工，评审给我们打多少分都没用——议员只数选民来信，而我们的发布会连一封都换不来。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.233 ms）
+  ⚠ 公众热度已经崩盘（≤ 10）2 / 3 回合
+  记忆裁剪（每 3 回合一次，Jev Noul × 9）：留下 0 条，丢掉 9 条
+[指挥部] > k 3
+已载入：原地踏步。
+第 7 回合要伪造的外星数据（这一年变了多少 → 变成多少）：
+  气温 -1.0°C → -52.0°C｜氧气 +0.10 → 0.90%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 1.4｜工程菌 +2% → 114.9｜本土菌 +0.0 → 12.0
+[指挥部] > t #11
+
+━━━ 第 7 回合 ━━━
+  外星数据（伪造）  气温 -1.0°C → -52.0°C｜氧气 +0.10 → 0.90%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 1.4｜工程菌 +2% → 114.9｜本土菌 +0.0 → 12.0
+  发布会            “今年各项指标基本持平，没有突破可以汇报。复盘后的新方案已提交同行评议，原始数据照常公开。”
+    英文摘要        Sober briefing: reports that every reading was roughly flat with no breakthrough to announce, and that a revised plan has gone to peer review with the raw data published as usual.
+    剧本归类        口径：老实严谨｜数据：持平｜预期档位：低
+  Jev 单次 Fan-Out（8 问）
+    public_excitement          Score   3 / 10     → 公众热度 -6，众筹 +0 M$
+    spin_and_hype_gap          Score   1 / 10     → 心理预期 -6，政府信任 +5
+    media_scandal_triggered    Noul    0.03       线 > 0.60 → 没被扒
+    vc_alarm_triggered         Noul    0.08       线 > 0.60 → ApexVC 坐得住；VC 耐心 +3
+    gov_grant_approved         Noul    0.70       线 > 0.50 → 科研局批准（拨多少看政府信任，热度太低会被搁置）
+    dominant_media_angle       Choice  mediocre   （平庸）
+    reacting_scientist         Choice  dr_vance   （Dr. Vance）
+    team_conflict              Noul    0.30       线 > 0.60 → 一两句反应
+  Code 结算
+    年终账目：现金 380 → 330 M$（固定开销 −40，发布会 −10）
+    公众热度 4 → 0｜心理预期 0 → 0｜政府信任 90 → 95｜VC 耐心 88 → 91
+    · 政府拨款被搁置：科研局批了，但公众热度太低，议会没排进预算
+  头条
+    《星环财经》：议会预算清单公布，创世菌株排在“待议”一栏的最后一行
+    《寰宇科学评论》：科研局的批文还在有效期内，只是没有人来领：气温又降了 1 度
+    热评｜@轨道韭菜：这项目现在最大的风险不是失败，是连失败都上不了新闻。
+  科学家
+    Dr. Vance：“科研局批下来的钱，因为‘公众关注度不足’被议会搁置了。总工，我说过观众是会走的——现在连预算也跟着走了。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.237 ms）
+  ✖ 结局：第 7 回合：公众热度连续 3 回合崩盘，项目无人问津、就地解散。
+[指挥部] > e
+地球端账本（项目已结束，停在第 7 回合）
+  现金 330 M$｜固定开销 40 M$/回合（不开发布会还能撑 8 回合）
+  公众热度 0｜心理预期 0｜政府信任 95｜VC 耐心 91
+  对赌：无
+  承诺账本：空
+  资金来源累计：政府拨款 180 M$（3 笔）｜ApexVC 注资 0 M$｜众筹 0 M$｜被 ApexVC 追回 0 M$
+  结局：第 7 回合：公众热度连续 3 回合崩盘，项目无人问津、就地解散
+[指挥部] > q
