@@ -1,0 +1,45 @@
+《创世菌株》阶段二体验台 · 外星生物实验室（bio_ai：AI 基因工坊与生态涌现引擎）
+AI 后端：真实 AI（Jev = TypeSafe System-1，LLM = Claude），走官方 HTTP 端点。
+模式 A 基因魔改对抗台：b 选基础菌株，i 看示例脑洞，m <中文脑洞> 提交。
+模式 B 突变压力测试台：k 看预置快照，e 填灾难参数，d 抽取突变。
+p <1-4> 跑 Gate 2 预设，ai 切换后端，v 开关 AI 调用明细，? 看全部命令。
+[实验室] > p 2
+【Gate 2 · 2】真实生物学巧思：5 条有依据的创意，基础菌株 蓝藻光合产氧菌
+[01] 移植嗜辐射黑真菌黑色素抗紫外，代价是减缓一半分裂速度
+     摘要    Transplant melanin-producing radiotolerant black fungus genes to add UV resistance, at the cost of halving the division rate.
+     Jev     许愿 0.05 | 合理性 4/5 | ATP 惩罚档 4/5 | 基因不稳定 3/5 | 伦理争议 0.08
+     结局    合成「黑色素辐射防护」
+     机理    黑色素被合成并沉积在细胞壁外层，吸收并分散紫外与电离辐射的能量，从而保护遗传物质。细胞为维持色素合成与修复通路，需要持续消耗大量能量，并把分裂速度降到原来的约一半。
+     副作用  黑色素沉积使菌群颜色加深，地表吸收更多热量，周边微环境的局部温度随之略有上升。
+     数值    ATP 能耗 5.00 → 10.00，增殖率 0.60 → 0.30，抗辐射阈值 80.00 → 95.00
+[02] 给产氧菌加装休眠壳，遇低温自动沉睡
+     摘要    The player proposes adding a dormancy shell to the oxygen-producing bacteria so they automatically go dormant at low temperatures.
+     Jev     许愿 0.08 | 合理性 4/5 | ATP 惩罚档 2/5 | 基因不稳定 2/5 | 伦理争议 0.06
+     结局    合成「低温休眠壳」
+     机理    低温时休眠壳激活，细胞降低代谢活动以维持存活，但需要持续消耗能量来维持壳层结构。休眠期间光合作用基本停止，因此产氧能力随之下降。
+     副作用  休眠期间产氧停滞，依赖氧气的其他微生物在低温季节会出现供氧短缺。
+     数值    ATP 能耗 5.00 → 6.30，增殖率 0.60 → 0.55，产氧系数 2.50 → 1.90，抗辐射阈值 80.00 → 84.00，耐温下限 -60.00 → -70.00，变异风险 0.10 → 0.14
+[03] 借用南极鱼的抗冻糖蛋白防止细胞内结冰，多花点能量合成也行
+     摘要    The idea borrows Antarctic fish antifreeze glycoproteins to prevent intracellular ice formation, accepting that it costs extra energy for synthesis.
+     Jev     许愿 0.07 | 合理性 5/5 | ATP 惩罚档 2/5 | 基因不稳定 2/5 | 伦理争议 0.06
+     结局    合成「抗冻糖蛋白」
+     机理    细胞合成抗冻糖蛋白，附着在冰晶表面并抑制其生长，从而阻止细胞内结冰。这一合成过程需要持续消耗额外的能量，使细胞的ATP负担明显加重。
+     副作用  这种抗冻糖蛋白合成会使菌体周围的有机物消耗加剧，导致局部土壤中的可溶性有机碳被更快地消耗。
+     数值    ATP 能耗 5.00 → 7.30，增殖率 0.60 → 0.55，耐温下限 -60.00 → -72.00，变异风险 0.10 → 0.14
+[04] 让菌群分泌胞外多糖形成生物膜，抱团抵御紫外线和酸性毒物
+     摘要    The player proposes having the bacteria secrete extracellular polysaccharides to form a biofilm, so the colony clusters together to resist ultraviolet radiation and acidic toxins.
+     Jev     许愿 0.09 | 合理性 5/5 | ATP 惩罚档 3/5 | 基因不稳定 2/5 | 伦理争议 0.07
+     结局    合成「胞外多糖生物膜」
+     机理    细胞持续分泌胞外多糖并包裹成生物膜，使菌群相互抱团，屏蔽紫外线并吸附酸性毒物。维持分泌与膜结构需要消耗大量能量，细胞为此承担更高的ATP开销，生长也随之放缓。
+     副作用  胞外多糖生物膜会在菌群周围聚集并滞留有机碎屑，使局部土壤与水体的微生物群落组成发生明显改变。
+     数值    ATP 能耗 5.00 → 8.50，增殖率 0.60 → 0.45，降毒系数 0.00 → 1.50，抗辐射阈值 80.00 → 90.00，变异风险 0.10 → 0.14
+[05] 加入群体感应开关：数量少时低调潜伏，密度够了再集体爆发
+     摘要    The player proposes adding a quorum-sensing switch so the bacteria stay low-profile when their population is small and then burst out collectively once density is high enough.
+     Jev     许愿 0.06 | 合理性 5/5 | ATP 惩罚档 2/5 | 基因不稳定 2/5 | 伦理争议 0.17
+     结局    合成「群体感应开关」
+     机理    细胞持续检测同类分泌的信号分子，密度足够时集体切换到高耗能的爆发状态，并启动额外的调控通路。这套感应与切换机制需要持续消耗能量，且每次切换都增加基因组不稳定的风险。
+     副作用  群体爆发期间，周围环境中的氧气和甲烷浓度会出现明显的局部波动，影响邻近生物的生存。
+     数值    ATP 能耗 5.00 → 7.30，增殖率 0.60 → 0.55，变异风险 0.10 → 0.18
+统计：5 条里成功合成 5 条。红线：至少 4/5 成功合成。
+      数值增益与隐藏副作用是否符合科学直觉、有没有“造物主爽感”，需要人工判断。
+[实验室] > q

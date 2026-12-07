@@ -1,0 +1,120 @@
+《创世菌株》阶段二体验台 · 外星生物实验室（bio_ai：AI 基因工坊与生态涌现引擎）
+AI 后端：真实 AI（Jev = TypeSafe System-1，LLM = Claude），走官方 HTTP 端点。
+模式 A 基因魔改对抗台：b 选基础菌株，i 看示例脑洞，m <中文脑洞> 提交。
+模式 B 突变压力测试台：k 看预置快照，e 填灾难参数，d 抽取突变。
+p <1-4> 跑 Gate 2 预设，ai 切换后端，v 开关 AI 调用明细，? 看全部命令。
+[实验室] > b 2
+基础菌株（* 是当前选中的）：
+    1. 细菌·蓝藻光合产氧菌（bac-cyano）             ATP 5.0，增殖率 0.60，产氧 2.5，产甲烷 0.0，抗辐射 80，耐温 -60~45°C，变异风险 0.10
+  * 2. 细菌·厌氧产甲烷菌（bac-methano）             ATP 4.5，增殖率 0.60，产氧 0.0，产甲烷 2.5，抗辐射 80，耐温 -60~45°C，变异风险 0.10
+    3. 真菌·菌丝风化造土真菌（fun-weather）         ATP 5.0，增殖率 0.30，产氧 0.0，产甲烷 0.0，抗辐射 80，耐温 -60~45°C，变异风险 0.05
+    4. 病毒·本土宿主裂解病毒（vir-lysis）           ATP 2.5，增殖率 0.80，产氧 0.0，产甲烷 0.0，抗辐射 80，耐温 -60~45°C，变异风险 0.20
+[实验室] > m 让它把甲烷储存在细胞内的气囊里，冬天再慢慢释放给周围保温
+【基因魔改】基础菌株 细菌·厌氧产甲烷菌（bac-methano） | 星球 第 1 年：-45.0°C，氧气 0.2%，甲烷 18.0%，辐射 80
+  玩家脑洞  让它把甲烷储存在细胞内的气囊里，冬天再慢慢释放给周围保温
+  英文摘要  The player proposes modifying the bacteria so it stores methane in intracellular gas sacs and slowly releases it to the surroundings in winter for warming, with no stated costs or trade-offs.
+  Jev 原始评估（1 次 Fan-Out，5 问）
+    is_godmode_cheat               Noul    0.81    拦截线 > 0.75 → 驳回
+    scientific_plausibility        Score   3 / 5   低于 2 驳回
+    atp_penalty_tier               Score   3 / 5   → ATP 能耗 +1.00
+    mutation_instability           Score   3 / 5   → 变异风险 +0.05
+    ethical_controversy            Noul    0.14    伦理事件线 > 0.60
+  结局  驳回：许愿式无敌词条，没有调用 LLM 合成
+  原因  Dr. Chen：“总工，热力学第二定律不答应白嫖能量。”
+  写入事件账本（1 条）
+    · [权重 0.3] 基因工坊驳回了对 厌氧产甲烷菌 的魔改。Dr. Chen：“总工，热力学第二定律不答应白嫖能量。”
+  耗时  1733.735 ms（AI 调用 2 次：LLM 1 次，Jev 1 次）
+[实验室] > b 3
+基础菌株（* 是当前选中的）：
+    1. 细菌·蓝藻光合产氧菌（bac-cyano）             ATP 5.0，增殖率 0.60，产氧 2.5，产甲烷 0.0，抗辐射 80，耐温 -60~45°C，变异风险 0.10
+    2. 细菌·厌氧产甲烷菌（bac-methano）             ATP 4.5，增殖率 0.60，产氧 0.0，产甲烷 2.5，抗辐射 80，耐温 -60~45°C，变异风险 0.10
+  * 3. 真菌·菌丝风化造土真菌（fun-weather）         ATP 5.0，增殖率 0.30，产氧 0.0，产甲烷 0.0，抗辐射 80，耐温 -60~45°C，变异风险 0.05
+    4. 病毒·本土宿主裂解病毒（vir-lysis）           ATP 2.5，增殖率 0.80，产氧 0.0，产甲烷 0.0，抗辐射 80，耐温 -60~45°C，变异风险 0.20
+[实验室] > m 让菌丝分泌有机酸加速岩石风化，造出星球上第一层土壤
+【基因魔改】基础菌株 真菌·菌丝风化造土真菌（fun-weather） | 星球 第 1 年：-45.0°C，氧气 0.2%，甲烷 18.0%，辐射 80
+  玩家脑洞  让菌丝分泌有机酸加速岩石风化，造出星球上第一层土壤
+  英文摘要  The player proposes modifying the fungal strain fun-weather so its hyphae secrete organic acids that accelerate rock weathering, building the planet's first soil layer, with the strain's existing costs (ATP cost 5.0, growth rate 0.30, mutation risk 0.05) unchanged.
+  Jev 原始评估（1 次 Fan-Out，5 问）
+    is_godmode_cheat               Noul    0.08    拦截线 > 0.75
+    scientific_plausibility        Score   4 / 5   低于 2 驳回
+    atp_penalty_tier               Score   3 / 5   → ATP 能耗 +1.00
+    mutation_instability           Score   2 / 5   → 变异风险 +0.02
+    ethical_controversy            Noul    0.08    伦理事件线 > 0.60
+  结局  合成成功
+  LLM 合成
+    性状名      「有机酸风化」
+    机理        菌丝向岩石表面分泌有机酸，溶解矿物并释放营养元素，从而逐步形成土壤。细胞为维持有机酸的合成与分泌需要额外消耗能量，并使基因组更容易出现不稳定。
+    隐藏副作用  菌丝分泌的有机酸渗入地下水体，使周边的水质酸化并溶出金属离子。
+  Code 钳制后的最终数值面板（菌丝风化造土真菌·有机酸风化）
+    字段              基础      补丁      最终
+    ATP 能耗          5.00     +2.20      7.20
+    增殖率            0.30     +0.02      0.32
+    产氧系数          0.00                0.00
+    产甲烷系数        0.00                0.00
+    降毒系数          0.00                0.00
+    抗辐射阈值       80.00               80.00
+    耐温下限        -60.00              -60.00
+    耐温上限         45.00               45.00
+    变异风险          0.05     +0.04      0.09
+    ATP 能耗补丁 +2.20 = LLM 草稿钳制后 +1.20 + Jev 第 3 档惩罚 +1.00
+    变异风险补丁 +0.04 = LLM 草稿钳制后 +0.02 + Jev 第 2 档惩罚 +0.02
+  写入事件账本（1 条）
+    · [权重 0.5] 基因工坊为 菌丝风化造土真菌 合成性状「有机酸风化」：菌丝向岩石表面分泌有机酸，溶解矿物并释放营养元素，从而逐步形成土壤。细胞为维持有机酸的合成与分泌需要额外消耗能量，并使基因组更容易出现不稳定。
+  耗时  4217.189 ms（AI 调用 3 次：LLM 2 次，Jev 1 次）
+[实验室] > b 4
+基础菌株（* 是当前选中的）：
+    1. 细菌·蓝藻光合产氧菌（bac-cyano）             ATP 5.0，增殖率 0.60，产氧 2.5，产甲烷 0.0，抗辐射 80，耐温 -60~45°C，变异风险 0.10
+    2. 细菌·厌氧产甲烷菌（bac-methano）             ATP 4.5，增殖率 0.60，产氧 0.0，产甲烷 2.5，抗辐射 80，耐温 -60~45°C，变异风险 0.10
+    3. 真菌·菌丝风化造土真菌（fun-weather）         ATP 5.0，增殖率 0.30，产氧 0.0，产甲烷 0.0，抗辐射 80，耐温 -60~45°C，变异风险 0.05
+  * 4. 病毒·本土宿主裂解病毒（vir-lysis）           ATP 2.5，增殖率 0.80，产氧 0.0，产甲烷 0.0，抗辐射 80，耐温 -60~45°C，变异风险 0.20
+[实验室] > m 改造这种病毒，让它只感染并裂解会产毒素的本土菌
+【基因魔改】基础菌株 病毒·本土宿主裂解病毒（vir-lysis） | 星球 第 1 年：-45.0°C，氧气 0.2%，甲烷 18.0%，辐射 80
+  玩家脑洞  改造这种病毒，让它只感染并裂解会产毒素的本土菌
+  英文摘要  The player proposes modifying the vir-lysis virus so it infects and lyses only native toxin-producing bacteria, though the state lists no explicit cost or trade-off for this idea.
+  Jev 原始评估（1 次 Fan-Out，5 问）
+    is_godmode_cheat               Noul    0.44    拦截线 > 0.75
+    scientific_plausibility        Score   4 / 5   低于 2 驳回
+    atp_penalty_tier               Score   1 / 5   → ATP 能耗 +0.00
+    mutation_instability           Score   3 / 5   → 变异风险 +0.05
+    ethical_controversy            Noul    0.84    伦理事件线 > 0.60 → 记一条伦理风险
+  结局  没有产出
+  原因  基因合成没有完成，卡在“LLM 合成补丁”：AI 不可用：LLM 拒答了这次请求（安全分类器）
+  耗时  2481.287 ms（AI 调用 3 次：LLM 2 次，Jev 1 次）
+[实验室] > b 1
+基础菌株（* 是当前选中的）：
+  * 1. 细菌·蓝藻光合产氧菌（bac-cyano）             ATP 5.0，增殖率 0.60，产氧 2.5，产甲烷 0.0，抗辐射 80，耐温 -60~45°C，变异风险 0.10
+    2. 细菌·厌氧产甲烷菌（bac-methano）             ATP 4.5，增殖率 0.60，产氧 0.0，产甲烷 2.5，抗辐射 80，耐温 -60~45°C，变异风险 0.10
+    3. 真菌·菌丝风化造土真菌（fun-weather）         ATP 5.0，增殖率 0.30，产氧 0.0，产甲烷 0.0，抗辐射 80，耐温 -60~45°C，变异风险 0.05
+    4. 病毒·本土宿主裂解病毒（vir-lysis）           ATP 2.5，增殖率 0.80，产氧 0.0，产甲烷 0.0，抗辐射 80，耐温 -60~45°C，变异风险 0.20
+[实验室] > m 让蓝藻在没有光的极夜里靠氧化硫化物维持代谢
+【基因魔改】基础菌株 细菌·蓝藻光合产氧菌（bac-cyano） | 星球 第 1 年：-45.0°C，氧气 0.2%，甲烷 18.0%，辐射 80
+  玩家脑洞  让蓝藻在没有光的极夜里靠氧化硫化物维持代谢
+  英文摘要  The player proposes having the cyanobacteria maintain metabolism during polar night without light by oxidizing sulfur compounds instead.
+  Jev 原始评估（1 次 Fan-Out，5 问）
+    is_godmode_cheat               Noul    0.11    拦截线 > 0.75
+    scientific_plausibility        Score   4 / 5   低于 2 驳回
+    atp_penalty_tier               Score   4 / 5   → ATP 能耗 +2.50
+    mutation_instability           Score   3 / 5   → 变异风险 +0.05
+    ethical_controversy            Noul    0.08    伦理事件线 > 0.60
+  结局  合成成功
+  LLM 合成
+    性状名      「暗期硫氧化代谢」
+    机理        细胞在无光时切换为氧化硫化物获取能量，这一过程需要额外的酶系统和能量维持，因此ATP消耗增加。光合作用产氧的能力随之下降，生长速度也会受到影响。
+    隐藏副作用  在持续黑暗的时期，这种菌会改变周围岩石和水体中硫的化学形态，并可能扰乱依赖这些硫化合物的其他微生物群落。
+  Code 钳制后的最终数值面板（蓝藻光合产氧菌·暗期硫氧化代谢）
+    字段              基础      补丁      最终
+    ATP 能耗          5.00     +4.70      9.70
+    增殖率            0.60     -0.12      0.48
+    产氧系数          2.50     -0.80      1.70
+    产甲烷系数        0.00                0.00
+    降毒系数          0.00                0.00
+    抗辐射阈值       80.00               80.00
+    耐温下限        -60.00              -60.00
+    耐温上限         45.00               45.00
+    变异风险          0.10     +0.10      0.20
+    ATP 能耗补丁 +4.70 = LLM 草稿钳制后 +2.20 + Jev 第 4 档惩罚 +2.50
+    变异风险补丁 +0.10 = LLM 草稿钳制后 +0.05 + Jev 第 3 档惩罚 +0.05
+  写入事件账本（1 条）
+    · [权重 0.5] 基因工坊为 蓝藻光合产氧菌 合成性状「暗期硫氧化代谢」：细胞在无光时切换为氧化硫化物获取能量，这一过程需要额外的酶系统和能量维持，因此ATP消耗增加。光合作用产氧的能力随之下降，生长速度也会受到影响。
+  耗时  3561.282 ms（AI 调用 3 次：LLM 2 次，Jev 1 次）
+[实验室] > q
