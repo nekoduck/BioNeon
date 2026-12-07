@@ -93,6 +93,13 @@ pub struct StatementBriefDraft {
 }
 
 impl Draft for StatementBriefDraft {
+    /// 结构化输出偶尔多吐一条没有原话的空条目：没有原话就翻不了旧账，当作没写。
+    fn normalize(mut self) -> Self {
+        self.promises
+            .retain(|promise| !promise.quote_zh.trim().is_empty());
+        self
+    }
+
     fn check(&self) -> Result<(), String> {
         require_text("summary_en", &self.summary_en)?;
         for (index, promise) in self.promises.iter().enumerate() {

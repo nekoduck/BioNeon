@@ -134,6 +134,12 @@ impl<T: LlmTask> LlmGenerator<T> for LiveLlm {
                 "Claude 安全分类器拒答了这次请求".to_owned(),
             ));
         }
+        // 写到 max_tokens 被截断的 JSON 解析不了：单独报出来，免得被当成“格式不对”。
+        if json.get("stop_reason").and_then(Value::as_str) == Some("max_tokens") {
+            return Err(AiError::InvalidResponse(
+                "LLM 输出写到 max_tokens 上限被截断".to_owned(),
+            ));
+        }
         // output_config.format 保证第一个文本块就是符合 schema 的 JSON 文本。
         let text = json
             .get("content")

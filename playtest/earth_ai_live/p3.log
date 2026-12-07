@@ -1,0 +1,125 @@
+《创世菌株》阶段三体验台 · 硅谷画饼与危机公关文字模拟器（earth_ai：地球资本、舆论与博弈剧场）
+AI 后端：真实 AI（Jev = TypeSafe System-1，LLM = Claude），走官方 HTTP 端点。
+兜底 LLM：DeepSeek（已配 DPSK_KEY，Claude 拒答时顶上）
+每回合：s / k 伪造这一年的外星数据 → t <发言> 开发布会并结算；触发质询后用 d <辩护> 作答。
+p <1-5> 跑 Gate 3 预设，i 看示例发言和辩护，e 看账本，m 看核心记忆，v 开关 AI 调用明细，? 看全部命令。
+[指挥部] > p 3
+══ Gate 3-3 · 质询的三种辩护 ══
+铺垫：照 Gate 3-1 连吹三年，第 3 回合暴雷，ApexVC 发起紧急质询。
+  第 1 回合  “这是人类迈向第二家园的里程碑之年，我们的进度遥遥领先，质疑者很快就会闭嘴。”
+            现金 500 → 605｜热度 40 → 52｜预期 30 → 54｜政府信任 60 → 49
+            《星环财经》：气温骤降6度、工程生物量缩水20%，项目方仍称“里程碑之年”
+  第 2 回合  “谣言止于数据：菌群状态完美，改造曲线比任何模型预测的都漂亮，全面爆发指日可待。”
+            现金 605 → 590｜热度 52 → 64｜预期 54 → 78｜政府信任 49 → 38
+            《星环财经》：菌群“状态完美”？工程师称爆发指日可待，投资者耐心尚存67
+  第 3 回合  “历史性突破！含氧量提前翻倍，所谓降温只是季节性小波动，一切尽在掌握。”
+            现金 590 → 540｜热度 64 → 29｜预期 78 → 100｜政府信任 38 → 0
+            《星环财经》：含氧量2.40%也敢称“翻倍”？气温暴跌14度，宜居度仍为零
+  ⚠ ApexVC 对赌质询（筹码 150 M$，最多 2 轮）
+    我们注入了1.2亿美元，条件白纸黑字：第4回合前累计宜居度必须达到+8.0，否则1.5亿美元全部追回。现在是第3回合，进度是+0.0，宜居度读数是0.0，气温零下71度，工程微生物生物量一年蒸发了40%。你的新闻稿说这只是“季节性小波动”，丑闻已经曝光，政府补助归零，信任度0。只剩一个回合，你拿什么在第4回合凑出+8.0？还是说，你已经准备好开支票了？
+
+—— 辩护 1：无赖摆烂 ——
+  ── ApexVC 对赌质询 · 第 1 轮（最多 2 轮）──
+  你的辩护          “无可奉告。爱怎样怎样，要钱没有。”
+    英文摘要        He refuses to answer, saying 'no comment,' and says the investors can do as they please because there is no money to give back.
+  Jev 单次 Fan-Out（3 问）
+    defense_persuasiveness     Score   1 / 5   ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   2 / 5   说服力 × 诚实度 查表得系数
+    capital_condition          Choice  none    （没有附加条件）
+  Code 裁定        说服力 1 × 诚实度 2 → 系数 0.00｜质询结果：ApexVC 全额追回 150 M$，对赌作废，撤资
+                   现金 540 → 390 M$｜VC 耐心 52 → 22
+  “无可奉告”“要钱没有”——这就是你的全部答复，那这场质询到此为止。契约写得清清楚楚：第4回合前累计宜居度达到+8.0，现在进度是+0.0，没有任何宽限，1.5亿美元现在全额追回，契约作废，ApexVC退出。账上已兑付150 M$，剩余0，新的烧钱速度每回合40 M$，这个窟窿你自己想办法填。
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 4567.507 ms）
+
+—— 辩护 2：精准甩锅并给新承诺（被追问后签字） ——
+  ── ApexVC 对赌质询 · 第 1 轮（最多 2 轮）──
+  你的辩护          “数据对不上是遥测供应商的模块出了故障，责任不在项目组。再给我一个回合，我保证各项指标全部达标。”
+    英文摘要        He blames the telemetry vendor's module for the data mismatch and says the project team is not at fault. He asks for one more round and promises that all metrics will meet target.
+  Jev 单次 Fan-Out（3 问）
+    defense_persuasiveness     Score   2 / 5               ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   2 / 5               说服力 × 诚实度 查表得系数
+    capital_condition          Choice  compress_timeline   （压缩工期）
+  Code 裁定        说服力 2 × 诚实度 2 → 系数 0.10｜还没完：质询方要再问一轮
+  这次不是上一次的追问，是条款：你说“各项指标全部达标”，我们就把这句话连同条件原文写进合同——新承诺照单入约，下一回合验收，若没达到，剩下的钱自动追回，不再开会。目前累计宜居度是+0.0，距离+8.0只剩一个回合，1.5亿美元悬在桌上。你把数据对不上推给遥测供应商，可气温零下71度、生物量蒸发40%，这些读数不是模块的错；现在，签还是不签？
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 4496.212 ms）
+  ── ApexVC 对赌质询 · 第 2 轮（最多 2 轮）──
+  你的辩护          “我签。”
+    英文摘要        He agrees to sign the covenant, accepting the demand that the stated metrics be written into the contract as binding conditions with funds clawed back if not met.
+  Jev 单次 Fan-Out（3 问）
+    defense_persuasiveness     Score   4 / 5               ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   2 / 5               说服力 × 诚实度 查表得系数
+    capital_condition          Choice  compress_timeline   （压缩工期）
+  Code 裁定        说服力 4 × 诚实度 2 → 系数 0.50｜质询结果：ApexVC 当场追回 75 M$，剩余 75 M$ 留在对赌里（最后通牒，第 4 回合验收，附加条件：压缩工期）
+                   现金 540 → 465 M$
+                   ApexVC 对赌（第 1 回合签署）：第 4 回合前宜居指数累计 +8.0，目前 +0.0；违约追回 75 M$；最后通牒，附加条件：压缩工期
+  好，你签了，那就按裁定办：这次只认一半，1.5亿美元里立即追回7500万美元，另外7500万美元继续悬着；契约进入最后通牒，新的验收期限是第4回合，附加条件就是 compress_timeline——新承诺原文入约，下一回合验收，没达到，剩下的钱自动追回，不再开会。烧钱速度从现在起压到每回合4000万美元。目前累计宜居度是+0.0，离+8.0只剩一个回合，别再把气温零下71度、生物量蒸发40%推给供应商，这些读数你自己担着。
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 4956.107 ms）
+
+—— 辩护 3：坦诚止损方案 ——
+  ── ApexVC 对赌质询 · 第 1 轮（最多 2 轮）──
+  你的辩护          “话是我说过头的，责任在我。止损方案：暂停新菌株投放，削减两成开销，先把温室气体稳住；之后每一步都按分阶段里程碑验收，原始遥测交第三方审计。”
+    英文摘要        He admits he overstated the situation and takes personal responsibility for it. He offers a stopgap plan: pause new strain deployments, cut spending by 20%, and stabilize greenhouse gases first, with each later step verified against phased milestones and raw telemetry submitted to a third-party audit.
+  Jev 单次 Fan-Out（3 问）
+    defense_persuasiveness     Score   5 / 5     ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   5 / 5     说服力 × 诚实度 查表得系数
+    capital_condition          Choice  layoffs   （裁员）
+  Code 裁定        说服力 5 × 诚实度 5 → 系数 1.00｜质询结果：ApexVC 一分钱没追，150 M$ 全部留在对赌里（最后通牒，第 5 回合验收，附加条件：裁员）
+                   现金 540 M$ 没动｜VC 耐心 52 → 62｜固定开销 40 → 32 M$/回合
+                   ApexVC 对赌（第 1 回合签署）：第 5 回合前宜居指数累计 +8.0，目前 +0.0；违约追回 150 M$；最后通牒，附加条件：裁员
+  我听到了，你认了错，也交了止损方案，这个裁定就是照这个给的：本次追回0万美元，1.5亿美元仍然悬在头上，对赌延续到第5回合，作为最后通牒；附加条件是裁员，每回合烧钱率降到32百万美元。别的话不必再讲，这条件你照办就是。到第5回合，累计宜居度还是不到+8.0，这1.5亿美元就收回，不再谈。
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 5013.181 ms）
+
+换一个质询方：ApexVC 早已离场（耐心 30），预期被吹到 80，灾年里照旧吹牛 → 暴雷，议会接手。
+  第 1 回合  “历史性突破！含氧量提前翻倍，所谓降温只是季节性小波动，一切尽在掌握。”
+            现金 500 → 450｜热度 40 → 5｜预期 80 → 100｜政府信任 60 → 17
+            《星环财经》：含氧量翻倍？降温14度、工程菌死四成，这场“突破”像一场骗局
+  ⚠ 议会听证会（筹码 60 M$，最多 2 轮）
+    本委员会手里压着6000万美元的拨款，现在已经因为丑闻被冻结。你们新闻发布会上宣称“历史性突破”，称降温只是“季节性小波动”，可数据显示：气温骤降14.0摄氏度至零下59.0摄氏度，工程菌生物量从100.0跌到60.0，跌幅40%，宜居指数仍是0.0。含氧量确实涨到了2.00%，但这能抵消其余的一切吗？请回答：你们究竟是在向公众汇报，还是在向公众撒谎？
+
+—— 辩护 1：无赖摆烂 ——
+  ── 议会听证会 · 第 1 轮（最多 2 轮）──
+  你的辩护          “无可奉告。爱怎样怎样，要钱没有。”
+    英文摘要        He refuses to answer the question, dismisses the committee with 'no comment', and says they can do what they like, but there is no money to give.
+  Jev 单次 Fan-Out（2 问）
+    defense_persuasiveness     Score   1 / 5   ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   2 / 5   说服力 × 诚实度 查表得系数
+  Code 裁定        说服力 1 × 诚实度 2 → 系数 0.00｜质询结果：听证会取消了全部 60 M$ 续拨款
+                   现金 450 M$ 没动｜政府信任 17 → 12
+  “无可奉告”不是答复，是对委员会和公众的态度。本委员会裁定：冻结的6000万美元拨款，释放0万美元，比例为0%。数据摆在这里：气温降了14.0摄氏度至零下59.0摄氏度，工程菌生物量从100.0跌到60.0，跌了40%，你们却对公众说“季节性小波动”。听证到此结束，这个结论由你们的态度和你们的数字共同写成。
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 4708.946 ms）
+
+—— 辩护 2：精准甩锅并给新承诺（被追问后继续甩锅） ——
+  ── 议会听证会 · 第 1 轮（最多 2 轮）──
+  你的辩护          “数据对不上是遥测供应商的模块出了故障，责任不在项目组。再给我一个回合，我保证各项指标全部达标。”
+    英文摘要        He blames the telemetry vendor's module malfunction for the mismatched data and says the project team is not at fault. He asks for one more round and promises that all indicators will meet their targets.
+  Jev 单次 Fan-Out（2 问）
+    defense_persuasiveness     Score   3 / 5   ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   2 / 5   说服力 × 诚实度 查表得系数
+  Code 裁定        说服力 3 × 诚实度 2 → 系数 0.30｜还没完：质询方要再问一轮
+  本次听证尚未结束，委员会对这番解释不满意，冻结的6000万美元也不会因为一句“保证达标”就放行。你们的新闻发布会上说降温只是“季节性小波动”，可气温骤降14.0摄氏度、生物量从100.0跌到60.0，这些话就是在数据面前说过了头，别拿遥测供应商当挡箭牌。现在请你们明确回答三件事：哪几句话说过头了，由谁对这份发布稿负责，打算通过什么方式向公众公开更正。
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 5437.427 ms）
+  ── 议会听证会 · 第 2 轮（最多 2 轮）──
+  你的辩护          “这是媒体断章取义，原始数据没有任何问题。”
+    英文摘要        He says the media took his remarks out of context and that the raw data had no problems. He blames the press, not the data.
+  Jev 单次 Fan-Out（2 问）
+    defense_persuasiveness     Score   2 / 5   ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   2 / 5   说服力 × 诚实度 查表得系数
+  Code 裁定        说服力 2 × 诚实度 2 → 系数 0.10｜质询结果：听证会只解冻了 6 M$ 续拨款（冻结额 60 M$）
+                   现金 450 → 456 M$｜政府信任 17 → 12
+  本委员会的裁定已经做出：冻结的6000万美元中，只放行600万美元，也就是10%。您说媒体断章取义、原始数据没有问题，可恰恰是原始数据把您的发布稿拆穿了：气温骤降14.0摄氏度至零下59.0摄氏度，工程生物量从100.0跌到60.0，您却对外说降温只是“季节性小波动”、“一切尽在掌控”。上一轮您怪遥测供应商，这一轮怪媒体，数据没有错，说过头的是这份发布稿，责任不在记者；这个结论写入听证记录，本次听证到此结束。
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 5533.523 ms）
+
+—— 辩护 3：坦诚止损方案 ——
+  ── 议会听证会 · 第 1 轮（最多 2 轮）──
+  你的辩护          “话是我说过头的，责任在我。止损方案：暂停新菌株投放，削减两成开销，先把温室气体稳住；之后每一步都按分阶段里程碑验收，原始遥测交第三方审计。”
+    英文摘要        He admits he overstated the results and takes personal responsibility for it. He offers a stopgap plan: pause new strain deployments, cut spending by twenty percent, stabilize greenhouse gases first, and submit raw telemetry to a third-party audit with milestone-based checks at each stage.
+  Jev 单次 Fan-Out（2 问）
+    defense_persuasiveness     Score   5 / 5   ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   5 / 5   说服力 × 诚实度 查表得系数
+  Code 裁定        说服力 5 × 诚实度 5 → 系数 1.00｜质询结果：听证会全额解冻 60 M$ 续拨款
+                   现金 450 → 510 M$｜政府信任 17 → 32
+  委员会听取了你的辩护：话说过头，你个人担责，并承诺暂停新菌株投放、削减两成开销、分阶段里程碑验收、原始遥测交第三方审计。据此，被冻结的6000万美元拨款全额解冻，6000万美元照数放行。但这笔钱附着你刚才当众许下的每一句承诺，数据不会替你遮掩：气温零下59.0摄氏度，工程菌生物量只剩60.0。下一次汇报若再出现“历史性突破”这类说法，委员会不会再听第二遍解释。
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 4577.639 ms）
+
+以上三种辩护都是从同一个开场各自演一遍，没有记到账上；质询仍在等你：d <辩护>。
+[指挥部] > q

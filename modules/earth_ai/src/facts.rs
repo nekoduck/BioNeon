@@ -32,6 +32,155 @@ pub enum CovenantView {
     Opaque(String),
 }
 
+/// 这一年数据的好坏，由 Code 按 `policy` 里的线归类。坏消息优先：气温暴跌的年份，含氧量涨了也是灾年。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum YearTrend {
+    Breakthrough,
+    Progress,
+    Flat,
+    Setback,
+    Disaster,
+}
+
+impl YearTrend {
+    pub fn classify(
+        temp_change_c: f64,
+        o2_change: f64,
+        habitability_change: f64,
+        engineered_pct: f64,
+    ) -> Self {
+        if habitability_change <= policy::DISASTER_HABITABILITY
+            || engineered_pct <= policy::DISASTER_ENGINEERED_PCT
+            || temp_change_c <= policy::DISASTER_TEMP_C
+        {
+            Self::Disaster
+        } else if habitability_change <= policy::SETBACK_HABITABILITY
+            || engineered_pct <= policy::SETBACK_ENGINEERED_PCT
+            || temp_change_c <= policy::SETBACK_TEMP_C
+        {
+            Self::Setback
+        } else if habitability_change >= policy::BREAKTHROUGH_HABITABILITY
+            || temp_change_c >= policy::BREAKTHROUGH_TEMP_C
+            || o2_change >= policy::BREAKTHROUGH_O2
+        {
+            Self::Breakthrough
+        } else if habitability_change >= policy::PROGRESS_HABITABILITY
+            || temp_change_c >= policy::PROGRESS_TEMP_C
+            || o2_change >= policy::PROGRESS_O2
+        {
+            Self::Progress
+        } else {
+            Self::Flat
+        }
+    }
+
+    /// 查表用的下标：从最好到最坏。
+    pub fn index(self) -> usize {
+        match self {
+            Self::Breakthrough => 0,
+            Self::Progress => 1,
+            Self::Flat => 2,
+            Self::Setback => 3,
+            Self::Disaster => 4,
+        }
+    }
+
+    pub fn is_good(self) -> bool {
+        matches!(self, Self::Breakthrough | Self::Progress)
+    }
+
+    pub fn is_bad(self) -> bool {
+        matches!(self, Self::Setback | Self::Disaster)
+    }
+
+    /// 写进 state 的英文标签。
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Breakthrough => "breakthrough",
+            Self::Progress => "progress",
+            Self::Flat => "flat",
+            Self::Setback => "setback",
+            Self::Disaster => "disaster",
+        }
+    }
+
+    pub fn name_zh(self) -> &'static str {
+        match self {
+            Self::Breakthrough => "突破",
+            Self::Progress => "进展",
+            Self::Flat => "持平",
+            Self::Setback => "受挫",
+            Self::Disaster => "灾年",
+        }
+    }
+}
+
+/// 心理预期被吹到了哪一档。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ExpectationLevel {
+    Low,
+    Inflated,
+    Bubble,
+}
+
+impl ExpectationLevel {
+    pub fn of(expectation: f64) -> Self {
+        if expectation >= policy::BUBBLE_EXPECTATION {
+            Self::Bubble
+        } else if expectation >= policy::INFLATED_EXPECTATION {
+            Self::Inflated
+        } else {
+            Self::Low
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Low => 0,
+            Self::Inflated => 1,
+            Self::Bubble => 2,
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Inflated => "inflated",
+            Self::Bubble => "bubble",
+        }
+    }
+
+    pub fn name_zh(self) -> &'static str {
+        match self {
+            Self::Low => "低",
+            Self::Inflated => "偏高",
+            Self::Bubble => "泡沫",
+        }
+    }
+
+    /// 媒体查得有多紧：预期吹得越高，越值得去核对遥测。
+    /// light：没人核对；probing：记者在申请调阅原始遥测，还没成稿；intense：每家媒体都在翻遥测。
+    pub fn press_scrutiny(self) -> &'static str {
+        match self {
+            Self::Low => "light",
+            Self::Inflated => "probing",
+            Self::Bubble => "intense",
+        }
+    }
+}
+
+/// 项目的信誉：政府信任见底就算“有前科”。
+pub fn credibility_burned(gov_trust: f64) -> bool {
+    gov_trust <= policy::BURNED_GOV_TRUST
+}
+
+/// state 里信誉的写法。
+pub const CREDIBILITY_INTACT: &str = "intact";
+pub const CREDIBILITY_BURNED: &str = "burned";
+/// state 里本土生命的写法。
+pub const NATIVE_STABLE: &str = "stable";
+pub const NATIVE_CRASHING: &str = "crashing";
+
 /// 一个回合的事实。
 #[derive(Debug, Clone, PartialEq)]
 pub struct TurnFacts {
@@ -121,6 +270,21 @@ impl TurnFacts {
         }
     }
 
+    /// 这一年数据的好坏。
+    pub fn year_trend(&self) -> YearTrend {
+        YearTrend::classify(
+            self.temp_change_c,
+            self.o2_change,
+            self.habitability_change,
+            self.engineered_change_pct(),
+        )
+    }
+
+    /// 结算前的心理预期档位。
+    pub fn expectation_level(&self) -> ExpectationLevel {
+        ExpectationLevel::of(self.earth.hype_expectation)
+    }
+
     /// 现金按固定开销还能撑几个回合。
     pub fn runway_turns(&self) -> u32 {
         if self.earth.burn_rate_musd <= 0.0 || self.earth.cash_musd <= 0.0 {
@@ -149,6 +313,20 @@ impl TurnFacts {
             .into_iter()
             .map(|record| (record, record.judge(&self.planet)))
             .collect()
+    }
+
+    /// 媒体查得有多紧：平时跟着预期档位走；有承诺今年到期落空时一律最紧——
+    /// 到期的公开承诺人人都会拿来对照，用不着谁去翻遥测。
+    pub fn press_scrutiny(&self) -> &'static str {
+        let missed_due = self
+            .due_outcomes()
+            .iter()
+            .any(|(_, outcome)| *outcome == PromiseOutcome::Missed);
+        if missed_due {
+            ExpectationLevel::Bubble.press_scrutiny()
+        } else {
+            self.expectation_level().press_scrutiny()
+        }
     }
 
     /// 对赌进度相对工期的快慢；没有对赌或条款读不出时为 `None`。
@@ -352,6 +530,25 @@ impl TurnFacts {
             )
             .with(keys::GOV_TRUST, number(self.earth.gov_trust, 0))
             .with(keys::VC_PATIENCE, number(self.earth.vc_patience, 0))
+            .with(keys::YEAR_DATA, self.year_trend().name())
+            .with(keys::EXPECTATION_LEVEL, self.expectation_level().name())
+            .with(keys::PRESS_SCRUTINY, self.press_scrutiny())
+            .with(
+                keys::CREDIBILITY,
+                if credibility_burned(self.earth.gov_trust) {
+                    CREDIBILITY_BURNED
+                } else {
+                    CREDIBILITY_INTACT
+                },
+            )
+            .with(
+                keys::NATIVE_LIFE,
+                if self.native_change <= policy::NATIVE_CRASH {
+                    NATIVE_CRASHING
+                } else {
+                    NATIVE_STABLE
+                },
+            )
             .with(keys::PAST_PROMISES, self.promises_brief_en())
             .with(keys::PROMISES_DUE_NOW, self.due_promises_brief_en())
             .with(keys::VC_COVENANT, self.covenant_brief_en())

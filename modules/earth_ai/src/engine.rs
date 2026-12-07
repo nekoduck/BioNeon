@@ -319,7 +319,14 @@ impl IEarthAIEngine for EarthAiEngine {
         let ruling = settlement::rule_hearing(crisis_ctx, verdict, condition);
 
         // 4. LLM 扮演质询方，照裁定回复；写不出来就由 Code 宣读裁定。
-        let request = prompts::hearing_reply(crisis_ctx, &defense_en, defense_zh, verdict, &ruling);
+        let request = prompts::hearing_reply(
+            crisis_ctx,
+            &defense_en,
+            defense_zh,
+            verdict,
+            condition,
+            &ruling,
+        );
         let reply_zh = self
             .llm
             .generate(&request)

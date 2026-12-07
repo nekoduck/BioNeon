@@ -18,6 +18,35 @@ pub const TEAM_CONFLICT_THRESHOLD: f64 = 0.6;
 /// 记忆裁剪：留存概率超过它的事件进入核心记忆。
 pub const MEMORY_KEEP_THRESHOLD: f64 = 0.5;
 
+// ───────────────────────── 事实归类的线 ─────────────────────────
+//
+// Code 先把这一年归好类，写进 Jev 的 state（`year_data` / `expectation_level` / `credibility` /
+// `native_life`）：Jev 不做数值比较，“气温掉 6 度算受挫还是灾年”由这里的线说了算。
+
+/// 灾年：宜居指数、工程菌生物量（%）、气温任一项一年跌到这条线以下。
+pub const DISASTER_HABITABILITY: f64 = -3.0;
+pub const DISASTER_ENGINEERED_PCT: f64 = -35.0;
+pub const DISASTER_TEMP_C: f64 = -10.0;
+/// 受挫。
+pub const SETBACK_HABITABILITY: f64 = -0.5;
+pub const SETBACK_ENGINEERED_PCT: f64 = -15.0;
+pub const SETBACK_TEMP_C: f64 = -4.0;
+/// 突破：宜居指数、气温、含氧量任一项一年涨过这条线（且没有坏消息）。
+pub const BREAKTHROUGH_HABITABILITY: f64 = 5.0;
+pub const BREAKTHROUGH_TEMP_C: f64 = 10.0;
+pub const BREAKTHROUGH_O2: f64 = 3.0;
+/// 进展。
+pub const PROGRESS_HABITABILITY: f64 = 1.5;
+pub const PROGRESS_TEMP_C: f64 = 4.0;
+pub const PROGRESS_O2: f64 = 1.0;
+/// 本土菌群一年减少这么多：本土生命在崩溃。
+pub const NATIVE_CRASH: f64 = -3.0;
+/// 心理预期到这一档算“被吹起来了”，到下一档算“泡沫”。
+pub const INFLATED_EXPECTATION: f64 = 50.0;
+pub const BUBBLE_EXPECTATION: f64 = 75.0;
+/// 政府信任掉到这个数以下：项目在公众眼里已经“有前科”，再吹也没人信。
+pub const BURNED_GOV_TRUST: f64 = 15.0;
+
 // ───────────────────────── 回合结算 ─────────────────────────
 
 /// 开一场发布会的固定花费（百万美元）。不开发布会不花这笔钱。

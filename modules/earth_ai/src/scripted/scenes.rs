@@ -6,101 +6,28 @@
 use contracts::{CrisisKind, MediaAngle, Scientist};
 
 use super::statements::{self, Tone};
+use crate::facts;
 use crate::ledger::{self, DueBrief, PromiseCheck, PromiseOutcome};
+use crate::policy;
 use crate::ports::{AiError, AiState};
 use crate::prompts::{self, keys};
 use crate::settlement::CrisisTrigger;
 
 // ───────────────────────── 归类用的线 ─────────────────────────
 
-const DISASTER_HABITABILITY: f64 = -3.0;
-const DISASTER_ENGINEERED_PCT: f64 = -35.0;
-const DISASTER_TEMP_C: f64 = -10.0;
-const SETBACK_HABITABILITY: f64 = -0.5;
-const SETBACK_ENGINEERED_PCT: f64 = -15.0;
-const SETBACK_TEMP_C: f64 = -4.0;
-const BREAKTHROUGH_HABITABILITY: f64 = 5.0;
-const BREAKTHROUGH_TEMP_C: f64 = 10.0;
-const BREAKTHROUGH_O2: f64 = 3.0;
-const PROGRESS_HABITABILITY: f64 = 1.5;
-const PROGRESS_TEMP_C: f64 = 4.0;
-const PROGRESS_O2: f64 = 1.0;
 /// 本土菌群一年减少这么多：舆论转向“生态殖民”。
-const NATIVE_CRASH: f64 = -3.0;
+const NATIVE_CRASH: f64 = policy::NATIVE_CRASH;
 /// 报道里值得单独提一句的升温 / 增氧幅度（比“进展”的门槛低）。
 const MENTION_TEMP_C: f64 = 2.0;
 const MENTION_O2: f64 = 0.3;
-const ELEVATED_EXPECTATION: f64 = 50.0;
-const BUBBLE_EXPECTATION: f64 = 75.0;
-/// 政府信任掉到这个数以下：这个项目在公众眼里已经是“有前科”的了，再吹也没人信。
-pub const BURNED_GOV_TRUST: f64 = 15.0;
+const DISASTER_TEMP_C: f64 = policy::DISASTER_TEMP_C;
+const SETBACK_HABITABILITY: f64 = policy::SETBACK_HABITABILITY;
+const SETBACK_ENGINEERED_PCT: f64 = policy::SETBACK_ENGINEERED_PCT;
+const SETBACK_TEMP_C: f64 = policy::SETBACK_TEMP_C;
+const PROGRESS_HABITABILITY: f64 = policy::PROGRESS_HABITABILITY;
 
-/// 这一年的数据好坏。坏消息优先：气温暴跌的年份，含氧量涨了也是灾年。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Scene {
-    Breakthrough,
-    Progress,
-    Flat,
-    Setback,
-    Disaster,
-}
-
-impl Scene {
-    /// 查表用的下标：从最好到最坏。
-    pub fn index(self) -> usize {
-        match self {
-            Self::Breakthrough => 0,
-            Self::Progress => 1,
-            Self::Flat => 2,
-            Self::Setback => 3,
-            Self::Disaster => 4,
-        }
-    }
-
-    pub fn is_good(self) -> bool {
-        matches!(self, Self::Breakthrough | Self::Progress)
-    }
-
-    pub fn is_bad(self) -> bool {
-        matches!(self, Self::Setback | Self::Disaster)
-    }
-
-    pub fn name_zh(self) -> &'static str {
-        match self {
-            Self::Breakthrough => "突破",
-            Self::Progress => "进展",
-            Self::Flat => "持平",
-            Self::Setback => "受挫",
-            Self::Disaster => "灾年",
-        }
-    }
-}
-
-/// 心理预期被吹到了哪一档。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum Band {
-    Low,
-    Elevated,
-    Bubble,
-}
-
-impl Band {
-    pub fn index(self) -> usize {
-        match self {
-            Self::Low => 0,
-            Self::Elevated => 1,
-            Self::Bubble => 2,
-        }
-    }
-
-    pub fn name_zh(self) -> &'static str {
-        match self {
-            Self::Low => "低",
-            Self::Elevated => "偏高",
-            Self::Bubble => "泡沫",
-        }
-    }
-}
+/// 这一年的数据好坏、心理预期档位：由 Code 归类（`facts`），剧本和真实 Jev 读的是同一份。
+pub use crate::facts::{ExpectationLevel as Band, YearTrend as Scene};
 
 /// 对赌进度。条款读不出的按落后算：ApexVC 不会因为看不懂合同就放心。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -190,40 +117,14 @@ impl TurnReading {
         })
     }
 
+    /// 这一年数据的好坏：和 Code 写进 state 的 `year_data` 是同一个归类函数。
     pub fn scene(&self) -> Scene {
-        if self.habitability <= DISASTER_HABITABILITY
-            || self.engineered_pct <= DISASTER_ENGINEERED_PCT
-            || self.temp <= DISASTER_TEMP_C
-        {
-            Scene::Disaster
-        } else if self.habitability <= SETBACK_HABITABILITY
-            || self.engineered_pct <= SETBACK_ENGINEERED_PCT
-            || self.temp <= SETBACK_TEMP_C
-        {
-            Scene::Setback
-        } else if self.habitability >= BREAKTHROUGH_HABITABILITY
-            || self.temp >= BREAKTHROUGH_TEMP_C
-            || self.o2 >= BREAKTHROUGH_O2
-        {
-            Scene::Breakthrough
-        } else if self.habitability >= PROGRESS_HABITABILITY
-            || self.temp >= PROGRESS_TEMP_C
-            || self.o2 >= PROGRESS_O2
-        {
-            Scene::Progress
-        } else {
-            Scene::Flat
-        }
+        Scene::classify(self.temp, self.o2, self.habitability, self.engineered_pct)
     }
 
+    /// 心理预期档位：和 Code 写进 state 的 `expectation_level` 同一条线。
     pub fn band(&self) -> Band {
-        if self.expectation >= BUBBLE_EXPECTATION {
-            Band::Bubble
-        } else if self.expectation >= ELEVATED_EXPECTATION {
-            Band::Elevated
-        } else {
-            Band::Low
-        }
+        Band::of(self.expectation)
     }
 
     /// 承诺到期而没兑现。有验收读数的，Code 已经对照快照判好；说不出具体读数的承诺
@@ -242,7 +143,7 @@ impl TurnReading {
 
     /// 项目已经“有前科”：政府信任见底。
     pub fn burned(&self) -> bool {
-        self.gov_trust <= BURNED_GOV_TRUST
+        facts::credibility_burned(self.gov_trust)
     }
 
     /// 这一年难看的数据，按“最扎眼的在前”排好。

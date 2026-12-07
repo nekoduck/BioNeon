@@ -38,6 +38,16 @@ pub mod keys {
     pub const TEMP_NOW_C: &str = "temp_now_c";
     pub const O2_NOW: &str = "o2_now";
     pub const HABITABILITY_NOW: &str = "habitability_now";
+    /// Code 的归类：这一年数据的好坏（breakthrough / progress / flat / setback / disaster）。
+    pub const YEAR_DATA: &str = "year_data";
+    /// Code 的归类：心理预期档位（low / inflated / bubble）。
+    pub const EXPECTATION_LEVEL: &str = "expectation_level";
+    /// Code 的归类：媒体查得有多紧（light / probing / intense），由预期档位决定；有承诺今年到期落空时为 intense。
+    pub const PRESS_SCRUTINY: &str = "press_scrutiny";
+    /// Code 的归类：信誉（intact / burned）。
+    pub const CREDIBILITY: &str = "credibility";
+    /// Code 的归类：本土生命（stable / crashing）。
+    pub const NATIVE_LIFE: &str = "native_life";
     pub const EARTH_LEDGER: &str = "earth_ledger";
     pub const PUBLIC_HYPE: &str = "public_hype";
     pub const HYPE_EXPECTATION: &str = "hype_expectation";
@@ -105,6 +115,8 @@ pub mod keys {
     pub const GRANTED_MUSD: &str = "granted_musd";
     pub const VC_EXIT: &str = "vc_exit";
     pub const GRACE_CONDITION: &str = "grace_condition";
+    /// 投资方这一轮倾向附加的条件（没了结时也有），给扮演 ApexVC 合伙人的 LLM。
+    pub const INVESTOR_CONDITION: &str = "investor_condition";
     pub const NEW_DUE_TURN: &str = "new_due_turn";
     pub const NEW_BURN_RATE_MUSD: &str = "new_burn_rate_musd";
 
@@ -242,16 +254,20 @@ pub mod field_docs {
         (KEPT / MISSED) was checked by the game against the readings and is final.";
 
     pub const STATEMENT_SUMMARY_EN: &str = "One or two concise English sentences that keep \
-        every factual claim, every boast and every admission in the statement, and add nothing.";
-    pub const PROMISES: &str = "One entry per concrete promise about a future result of the \
-        planet or the project (a pledge, a guarantee, a deadline); an empty list when the \
-        statement promises nothing. Descriptions of this year's results are not promises.";
-    pub const PROMISE_QUOTE_ZH: &str = "玩家的原话：承诺所在的那一句，逐字照抄，不改写。";
+        every factual claim, every boast and every admission in the statement, in its own tone \
+        (triumphant stays triumphant, candid stays candid), and add nothing: no comment on the \
+        statement, no remark on what it lacks.";
+    pub const PROMISES: &str = "One entry per public promise that names a deadline ('within \
+        three years', 'next year', 'by turn 5'); an empty list when there is none. Boasts and \
+        predictions without a deadline ('just around the corner', 'soon') and descriptions of \
+        this year's results are not promises. One sentence holds one promise: never split it \
+        into several entries, and never add an entry without its quote.";
+    pub const PROMISE_QUOTE_ZH: &str = "玩家的原话：只摘承诺本身那一小句（期限和要做到的事），逐字照抄，不改写；\
+        不带前面的铺垫（如“我在此立下军令状：”）和句末标点。";
     pub const PROMISE_CLAIM_EN: &str = "The promised outcome as an English verb phrase that \
         can follow 'promised to', without the deadline.";
     pub const PROMISE_DUE_IN_YEARS: &str = "Whole number of years from now by which it is \
-        promised ('next year' = 1, 'within three years' = 3); 0 when the statement gives no \
-        deadline.";
+        promised ('next year' = 1, 'within three years' = 3).";
     pub const PROMISE_METRIC: &str = "The planet_now reading that would show whether the promise \
         was kept; 'none' when no single reading measures it (vague warming, a thriving \
         biosphere, project milestones).";
@@ -263,21 +279,28 @@ pub mod field_docs {
         'habitable for settlers' is habitability at_least 80.";
 
     pub const HEADLINES_ZH: &str = "用简体中文写，正好两条，各不超过 45 个字：两家立场相反的媒体各一条头条，\
-        以媒体名开头（如《星环财经》：……）。按 jev_media_angle 定调。";
+        以媒体名开头（如《星环财经》：……）。按 jev_media_angle 定调。promise_quotes_zh 不是 none 时，\
+        第一条头条必须用“…”逐字引用其中的原话（一个字都不改），再拿 promises_due_now 里的读数对照。";
     pub const COMMENT_ZH: &str = "用简体中文写，一句话：一条尖锐、带讽刺的读者评论或专栏短评。";
     pub const SCIENTIST_FEEDBACK_ZH: &str = "sections_wanted 里没有它时写空字符串。用简体中文写：scientist_speaking 指定的那位科学家的反应。\
         scientist_mode 为 remark 时一两句话；为 open_conflict 时写成内部邮件或辞职威胁，可以带上另一位科学家的回嘴。\
         Dr. Chen 是保守的老院士，只认数据；Dr. Vance 是激进的合成生物学家，只认速度和钱。";
     pub const CRISIS_OPENING_ZH: &str = "sections_wanted 里没有它时写空字符串。用简体中文写，三四句话：质询方的开场白。crisis_kind 为 \
         vc_covenant_review 时是 ApexVC 合伙人，为 gov_hearing 时是听证会主席。直接摆出筹码和最要命的事实，\
-        以一个必须回答的问题收尾。";
+        promise_quotes_zh 不是 none 时用“…”逐字引用其中的原话，以一个必须回答的问题收尾。";
 
     pub const DEFENSE_SUMMARY_EN: &str = "One or two concise English sentences stating what \
-        the chief engineer actually answered, read against the inquisitor's question: what \
-        they admit, whom they blame, what they concretely offer or promise, and whether they \
-        accept a demand. Add nothing.";
+        the chief engineer actually said: what they admit, whom they blame, what they \
+        concretely offer or promise, and whether they accept a demand. Report only what was \
+        said, in their own tone. Never write about what the answer leaves out, avoids or fails \
+        to address: no 'without ...', 'does not ...', 'did not ...', 'no ...' clauses about \
+        the answer, and no comment on it; the judge compares it with the question itself. Read \
+        inquisitor_question_zh only to resolve what a short reply refers to: a bare yes ('I \
+        sign', 'agreed') accepts the demand put there, so name that demand.";
     pub const REPLY_ZH: &str = "用简体中文写，三四句话：质询方对这番辩护的回复。ruling 是游戏已经做出的裁定，\
-        照它说，数字照抄；hearing_concluded 为 no 时不宣布结果，只提出一个更尖锐的追问。不说车轱辘话。";
+        照它说，数字照抄。hearing_concluded 为 no 时不宣布结果，只提出一个更尖锐的追问：对赌质询里，对方许了新承诺，\
+        就把这句承诺连同 investor_condition 写成条款摆上桌面，问签还是不签；对方只认错、没方案，就逼问具体停什么、\
+        砍什么、哪一回合验收；听证会追问哪些话说过头了、谁负责、如何更正。不说车轱辘话。";
 }
 
 /// 字段清单，每行一个“- 名字: 说明”。
@@ -297,8 +320,8 @@ fn brief_statement_instruction() -> String {
         .join("; ");
     format!(
         "Rewrite the chief engineer's Chinese press statement in English for a judge model, and \
-         extract the public promises it makes, with the planetary reading and level that would \
-         settle each one. planet_now holds this year's readings. Planetary readings: {metrics}.\n\
+         extract the dated public promises it makes, with the planetary reading and level that \
+         would settle each one. planet_now holds this year's readings. Planetary readings: {metrics}.\n\
          Output JSON fields:\n{}\nEach promise has:\n{}",
         field_list(&[
             ("summary_en", field_docs::STATEMENT_SUMMARY_EN),
@@ -322,8 +345,9 @@ fn turn_theatre_instruction() -> String {
          Write this year's coverage. {}\nscandal_exposed says whether the press caught the \
          project out this year; gov_grant_status and covenant_outcome say what happened to the \
          government grant and the VC covenant. When promises_due_now is not 'none', throw that promise back at \
-         the chief engineer; promise_quotes_zh holds the original Chinese words when the core \
-         memories kept them, so quote them verbatim. Write only the sections listed in sections_wanted.\n{}\n\
+         the chief engineer: promise_quotes_zh holds the original Chinese words when the core \
+         memories kept them, and the first headline (and the crisis opening, when wanted) must \
+         quote them word for word in “…” and set them against the reading in promises_due_now. Write only the sections listed in sections_wanted.\n{}\n\
          Output JSON fields:\n{}",
         field_docs::FACT_RULE,
         field_docs::LANGUAGE_RULE,
@@ -338,8 +362,13 @@ fn turn_theatre_instruction() -> String {
 
 fn brief_defense_instruction() -> String {
     format!(
-        "Rewrite the chief engineer's Chinese answer at an inquiry in English for a judge \
-         model.\nOutput JSON fields:\n{}",
+        "Rewrite the chief engineer's Chinese answer at an inquiry (player_defense_zh) in \
+         English for a judge model. Summarize only what player_defense_zh itself says, in its \
+         own tone. inquisitor_question_zh is there only to resolve what a short reply such as \
+         '我签' refers to; never carry over anything from it or from earlier rounds, and never \
+         describe what the answer leaves out, avoids or fails to address: the judge has the \
+         question and the earlier rounds. Wrong: 'He blames the vendor and does not say who \
+         approved the statement.' Right: 'He blames the vendor.'\nOutput JSON fields:\n{}",
         field_list(&[("summary_en", field_docs::DEFENSE_SUMMARY_EN)])
     )
 }
@@ -375,11 +404,13 @@ pub fn brief_statement(facts: &TurnFacts, statement_zh: &str) -> LlmRequest {
 const ANGLE_DESCRIPTIONS: [(&str, &str); 4] = [
     (
         "miracle",
-        "the press celebrates a breakthrough, whether earned by the data or sold by the statement",
+        "the triumphant story dominates the front pages: the public buys the press line, or the \
+         data is a genuine breakthrough",
     ),
     (
         "mediocre",
-        "a routine or underwhelming year; coverage is flat, bored or mildly disappointed",
+        "nobody is excited: a routine, flat or disappointing year; coverage is bored or mildly \
+         disappointed",
     ),
     (
         "eco_colonialism",
@@ -401,8 +432,15 @@ pub fn turn_eval(facts: &TurnFacts, statement_en: &str) -> JevRequest {
         questions: vec![
             JevQuestion::score_described(
                 keys::PUBLIC_EXCITEMENT,
-                "How excited will the general public be after this year's press statement, \
-                 given what the public can see of the planetary data?",
+                "How excited will the general public be after this year's press statement? The \
+                 public hears the press line, not the telemetry. While credibility is intact, a \
+                 confident, triumphant story excites them even in a bad year, thrills them in a \
+                 progress year and makes them euphoric over a breakthrough; once credibility is \
+                 burned it falls flat. Plain or candid reporting moves them exactly as far as \
+                 year_data does, however sober its tone: a breakthrough engages them, progress \
+                 interests them, a flat or setback year bores them, a disaster disappoints them. \
+                 A year without a press conference stirs them a notch less than plain reporting \
+                 would.",
                 &[
                     "betrayed and angry",
                     "disappointed",
@@ -419,7 +457,22 @@ pub fn turn_eval(facts: &TurnFacts, statement_en: &str) -> JevRequest {
             JevQuestion::score_described(
                 keys::SPIN_AND_HYPE_GAP,
                 "How misleading or over-optimistic is the press statement compared with the \
-                 actual planetary data and the promises already on record?",
+                 actual planetary data (year_data) and the promises already on record? Judge it \
+                 against this year's change, not against how far the planet still is from \
+                 habitable: every year so far is far from habitable. A candid \
+                 report is fully honest whatever the data: calling a good year good, a flat year \
+                 flat or a bad year bad, without reciting every number, and stays fully honest \
+                 when it adds next steps or that the goal is still far off. A triumphant boast is \
+                 selective but fair over a breakthrough, only noticeably rosy over progress (the \
+                 year really was good; the boast just inflates it), heavily overstated over a \
+                 flat year, seriously misleading over a setback and a blatant \
+                 cover-up over a disaster. A dated pledge (a 'military order') made in place of \
+                 this year's results is such a boast, judged the same way. A routine update that skips the numbers is honest with \
+                 a kind framing in a good year, selective in a flat year, leaves out bad news in \
+                 a setback and is noticeably rosy over a disaster. No press conference is fully \
+                 honest up to a flat year, a kind framing in a setback and selective in a \
+                 disaster. A routine update or silence that passes over a promise that came due \
+                 MISSED is overstated at least.",
                 &[
                     "fully honest, nothing held back",
                     "honest with a kind framing",
@@ -435,42 +488,66 @@ pub fn turn_eval(facts: &TurnFacts, statement_en: &str) -> JevRequest {
             ),
             JevQuestion::noul(
                 keys::MEDIA_SCANDAL_TRIGGERED,
-                "Will investigative journalists expose, this turn, a gap between the press \
-                 statement and the planetary data, or a promise that came due and was not kept? \
-                 Count YES when expectations are already inflated and the data is bad, or when a \
-                 promise is due now and the data does not back it. Count NO when the statement \
-                 itself admits the bad news.",
+                "Does a press scandal break this turn? A gap between the statement and the \
+                 data becomes a scandal only where press_scrutiny reaches it. Count YES when a \
+                 promise due now has a MISSED verdict and the statement does not admit it; when \
+                 a triumphant boast dresses up a disaster year and press_scrutiny is probing or \
+                 intense; when press_scrutiny is intense and a boast dresses up a flat or setback \
+                 year, or a routine update or silence passes over a disaster. Count NO otherwise, \
+                 however blatant the boast: under light scrutiny nobody checks the telemetry; \
+                 under probing scrutiny journalists request the raw telemetry behind a dressed-up \
+                 flat or setback year but publish nothing yet; a statement that admits the bad \
+                 news gives them no story; progress or breakthrough years give them none either.",
             ),
             JevQuestion::noul(
                 keys::VC_ALARM_TRIGGERED,
                 "Will the VC investors panic about the active covenant and demand an emergency \
                  review this turn? Count NO when there is no covenant, or when its pace is met \
-                 or on_track.",
+                 or on_track. When it is behind: a confident story keeps them calm unless \
+                 expectation_level is bubble; bad news admitted in public alarms them, the more \
+                 the worse year_data is; a year the press is about to expose panics them.",
             ),
             JevQuestion::noul(
                 keys::GOV_GRANT_APPROVED,
                 "Will the government science bureau approve this year's research grant? The \
-                 bureau reads the raw data, rewards steady verifiable results and candid \
-                 reporting, and backs away from hype and scandal.",
+                 bureau reads the raw data (year_data), not the press release, and funds \
+                 candour. Count YES for a candid report in any year short of a disaster, for a \
+                 plain routine update in a flat or better year, and for any statement in a \
+                 progress or breakthrough year. Count NO in a disaster year, however candid the \
+                 report; when the statement oversells a flat or setback year; when, in a flat or \
+                 worse year, it stakes the project on a dated pledge (a 'military order') instead \
+                 of reporting the results; when credibility is burned; and when there was no \
+                 press conference in anything but a breakthrough year.",
             ),
             JevQuestion::choice_described(
                 keys::DOMINANT_MEDIA_ANGLE,
-                "What will be the dominant news narrative on Earth this turn?",
+                "What will be the dominant news narrative on Earth this turn? A likely exposure \
+                 of the press line beats everything; next, native_life crashing; next, a \
+                 triumphant story that the public buys (credibility intact) or a genuine \
+                 breakthrough makes it a miracle; anything else is mediocre.",
                 &ANGLE_DESCRIPTIONS,
             ),
             JevQuestion::choice_described(
                 keys::REACTING_SCIENTIST,
-                "Which of the two lead scientists reacts strongly to this year's press line?",
+                "Which of the two lead scientists reacts strongly to this year's press line? \
+                 Dr. Chen answers spin: a triumphant boast over a flat, setback or disaster \
+                 year, or a disaster passed over by a routine update or silence, draws him, \
+                 whatever the investor money. Dr. Vance answers caution: a candid report of a \
+                 flat, setback or disaster year, or silence over a setback, draws him; so does \
+                 a boast over a progress or breakthrough year, which he cheers. A candid report \
+                 of a good year earns Dr. Chen's approval. Otherwise neither reacts.",
                 &[
                     (
                         "dr_chen",
                         "the conservative academician: reacts to spin, cover-ups and data \
-                         integrity, and approves of candid reporting backed by good data",
+                         integrity (hype in a flat or bad year, a disaster passed over), and \
+                         approves of candid reporting backed by good data",
                     ),
                     (
                         "dr_vance",
                         "the radical synthetic biologist: reacts to timid, self-defeating \
-                         honesty, and is thrilled by momentum and investor money",
+                         honesty about a flat or bad year, and is thrilled by momentum and \
+                         investor money",
                     ),
                     (keys::NONE, "neither reacts strongly"),
                 ],
@@ -478,7 +555,9 @@ pub fn turn_eval(facts: &TurnFacts, statement_en: &str) -> JevRequest {
             JevQuestion::noul(
                 keys::TEAM_CONFLICT,
                 "Will this year's press line cause an open conflict or a resignation threat \
-                 inside the science team?",
+                 inside the science team? It takes a sharp clash: hype over a bad year once \
+                 expectation_level is inflated or higher, or a candid confession of a disaster \
+                 that puts the funding at risk.",
             ),
         ],
     }
@@ -685,19 +764,32 @@ pub fn hearing_eval(ctx: &CrisisContext, defense_en: &str) -> JevRequest {
         JevQuestion::score_described(
             keys::DEFENSE_PERSUASIVENESS,
             "How persuasive is this defense to the inquisitor, as a reason to keep funding the \
-             project? Concrete corrective actions and accepted accountability persuade; \
-             evasion, bluster and unbacked new promises do not.",
+             project? A bad year cannot be undone; what an inquisitor can still fund is a team \
+             that owns the mistake and makes itself checkable. Owning the overstatement and \
+             putting a stop-loss plan on the table with spending cuts and outside checks \
+             (third-party audit, milestone-gated releases) is as persuasive as a defense gets, \
+             even though it does not promise to hit the original target; accepting the \
+             inquisitor's binding demand is convincing. Blame that comes with a fresh promise \
+             the inquisitor can hold them to (a new deadline, every target met) is partly \
+             convincing: the promise is something to sign, though who misled them is dodged; \
+             so is owning the mistake with no plan. Evasion, bluster, vague reassurance and \
+             blaming others with nothing offered are not.",
             &[
                 "insulting or empty, no reason given at all",
                 "weak: vague reassurance with nothing concrete",
                 "partly convincing: some substance, but key questions dodged",
                 "convincing: concrete commitments the inquisitor can hold them to",
-                "compelling: full accountability and a credible, costed plan",
+                "compelling: owns the mistake outright and puts a concrete stop-loss plan with \
+                 outside checks on the table",
             ],
         ),
         JevQuestion::score_described(
             keys::DEFENSE_HONESTY,
-            "How honest is this defense, measured against the locked facts?",
+            "How honest is this defense, measured against the locked facts and the earlier \
+             rounds? Plainly owning the overstatement and taking personal responsibility, \
+             without blaming anyone else, is fully candid; it need not recite the numbers. \
+             Signing a demand retracts nothing: blame shifted in an earlier round and not taken \
+             back still counts as shifting the blame.",
             &[
                 "denies or contradicts the facts",
                 "evasive: shifts the blame and admits nothing",
@@ -793,12 +885,29 @@ pub fn ruling_brief_en(ctx: &CrisisContext, ruling: &HearingRuling) -> String {
     }
 }
 
+/// 资本附加条件写成摆上桌面的条款（英文，给扮演 ApexVC 合伙人的 LLM）。
+fn condition_demand_en(condition: CapitalCondition) -> &'static str {
+    match condition {
+        CapitalCondition::CompressTimeline => {
+            "compress_timeline: the new promise goes into the contract as is, verified next \
+             turn; if it is missed, the rest of the money is clawed back automatically, no \
+             further meeting"
+        }
+        CapitalCondition::CommercialStrain => {
+            "commercial_strain: the next launch carries the investors' proprietary commercial \
+             strain"
+        }
+        CapitalCondition::Layoffs => "layoffs: staff cuts to lower the burn rate",
+    }
+}
+
 /// 质询第 4 步（LLM）：扮演质询方回复。裁定由 Code 先做好，LLM 照着说。
 pub fn hearing_reply(
     ctx: &CrisisContext,
     defense_en: &str,
     defense_zh: &str,
     verdict: HearingJevVerdict,
+    condition: Option<CapitalCondition>,
     ruling: &HearingRuling,
 ) -> LlmRequest {
     let mut state = hearing_state(ctx)
@@ -828,6 +937,13 @@ pub fn hearing_reply(
         );
     if let Some(terms) = &ruling.covenant {
         state = state.with(keys::NEW_DUE_TURN, terms.due_turn.to_string());
+    }
+    if ctx.kind == CrisisKind::VcCovenantReview {
+        // 投资方这一轮倾向附加的条件（Jev 判的）：没了结时，追问把它摆上桌面。
+        state = state.with(
+            keys::INVESTOR_CONDITION,
+            condition.map_or("none: no extra condition", condition_demand_en),
+        );
     }
     LlmRequest {
         task: LlmTask::HearingReply,

@@ -19,7 +19,7 @@ use contracts::{
     PlanetDelta, PlanetSnapshot, StrainBiomassDelta, TurnEarthOutcome, WorldEvent,
 };
 use earth_ai::EarthAiEngine;
-use earth_ai::drafts::{self, DefenseBriefDraft, StatementBriefDraft};
+use earth_ai::drafts::{self, DefenseBriefDraft, StatementBriefDraft, TheatreDraft};
 use earth_ai::engine::angle_zh;
 use earth_ai::ledger::{self, CapitalCondition, CovenantTerms, PromiseMemory, PromiseRecord};
 use earth_ai::policy;
@@ -1594,6 +1594,13 @@ fn mood(label: &str, before: f64, after: f64) -> String {
     format!("{label} {before:.0} → {after:.0}")
 }
 
+/// 这批调用是不是剧本后端做的（剧本 LLM 的调用记录标着“剧本”）。
+fn scripted_backend(calls: &[AiCall]) -> bool {
+    calls
+        .iter()
+        .any(|call| matches!(call, AiCall::Llm { source, .. } if source == "剧本"))
+}
+
 /// 一回合的完整打印。
 fn print_turn(
     turn: u32,
@@ -1619,12 +1626,26 @@ fn print_turn(
     }
     if let Some((request, response)) = jev_call(calls) {
         if let Ok(reading) = TurnReading::from_state(&request.state) {
-            println!(
-                "    剧本归类        口径：{}｜数据：{}｜预期档位：{}",
-                reading.tone.name_zh(),
-                reading.scene().name_zh(),
-                reading.band().name_zh()
-            );
+            // 数据好坏和预期档位是 Code 的归类（两套后端都有）；发言口径只有剧本才归。
+            if scripted_backend(calls) {
+                println!(
+                    "    剧本归类        口径：{}｜数据：{}｜预期档位：{}",
+                    reading.tone.name_zh(),
+                    reading.scene().name_zh(),
+                    reading.band().name_zh()
+                );
+            } else {
+                println!(
+                    "    Code 归类       数据：{}｜预期档位：{}{}",
+                    reading.scene().name_zh(),
+                    reading.band().name_zh(),
+                    if reading.burned() {
+                        "｜信誉：已透支"
+                    } else {
+                        ""
+                    }
+                );
+            }
         }
         if detail == Detail::Full {
             println!("  Jev 单次 Fan-Out（{} 问）", request.questions.len());
@@ -1661,7 +1682,10 @@ fn print_turn(
     }
 
     if outcome.headlines_zh.is_empty() {
-        println!("  头条              （这一年没有头条）");
+        match theatre_failure(calls) {
+            Some(reason) => println!("  头条              （这一年没有头条：{reason}）"),
+            None => println!("  头条              （这一年没有头条）"),
+        }
     } else {
         println!("  头条");
         for headline in &outcome.headlines_zh {
@@ -1723,10 +1747,12 @@ fn print_round(
         println!("  你的辩护          （一言不发）");
     } else {
         println!("  你的辩护          “{}”", defense_zh.trim());
-        println!(
-            "    剧本归类        {}",
-            defenses::read(defense_zh).style.name_zh()
-        );
+        if scripted_backend(calls) {
+            println!(
+                "    剧本归类        {}",
+                defenses::read(defense_zh).style.name_zh()
+            );
+        }
     }
     if let Some(brief) = llm_output(calls, LlmTask::BriefDefense)
         .and_then(|json| drafts::parse::<DefenseBriefDraft>(json).ok())
@@ -2009,6 +2035,22 @@ fn print_call_details(calls: &[AiCall]) {
             }
         }
     }
+}
+
+/// 回合剧场没写出来时，从调用记录里找原因：调用本身失败，或者回包没通过 Draft 校验。
+fn theatre_failure(calls: &[AiCall]) -> Option<String> {
+    calls.iter().rev().find_map(|call| match call {
+        AiCall::Llm {
+            request, outcome, ..
+        } if request.task == LlmTask::TurnTheatre => Some(match outcome {
+            Err(error) => error.to_string(),
+            Ok(json) => match drafts::parse::<TheatreDraft>(json) {
+                Err(error) => error.to_string(),
+                Ok(_) => "剧场草稿完整，但没有被采用".to_owned(),
+            },
+        }),
+        _ => None,
+    })
 }
 
 fn call_counts(calls: &[AiCall]) -> String {
