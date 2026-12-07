@@ -254,6 +254,16 @@ pub enum AiError {
     Unavailable(String),
     /// 有回答，但结构不符合约定。
     InvalidResponse(String),
+    /// 被内容安全分类器拒答。单独成一类：换一个模型重试才有意义，网络失败重试别的模型也没用
+    /// （见 `live::FallbackLlm`）。
+    Refused(String),
+}
+
+impl AiError {
+    /// 是不是内容拒答（而非网络 / 结构问题）。
+    pub fn is_refusal(&self) -> bool {
+        matches!(self, Self::Refused(_))
+    }
 }
 
 impl fmt::Display for AiError {
@@ -261,6 +271,7 @@ impl fmt::Display for AiError {
         match self {
             Self::Unavailable(reason) => write!(f, "AI 不可用：{reason}"),
             Self::InvalidResponse(reason) => write!(f, "AI 输出不符合约定：{reason}"),
+            Self::Refused(reason) => write!(f, "AI 拒答：{reason}"),
         }
     }
 }

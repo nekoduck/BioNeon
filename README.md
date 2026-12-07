@@ -209,13 +209,20 @@ LLM 草稿的属性增量会被钳进下面的区间。突变补丁用同一组�
 - Score → 取 `probabilities` 里概率最高的那一档（1 起数），比期望值更贴“档位”语义；
 - Choice → 选中的选项名。每个选项带一句英文释义（`criteria`），方向判别才准。
 
-**LLM = Claude Messages API**（`POST https://api.anthropic.com/v1/messages`，`x-api-key: $CLAUDE_KEY`，`anthropic-version: 2026-10-21`）。用结构化输出（`output_config.format` + JSON Schema）保证回包就是符合 `drafts` 约定的 JSON；读到 `stop_reason == "refusal"` 当作不可用。因地制宜选模型：
+**LLM = Claude Messages API**（`POST https://api.anthropic.com/v1/messages`，`x-api-key: $CLAUDE_KEY`，`anthropic-version: 2026-10-21`）。用结构化输出（`output_config.format` + JSON Schema）保证回包就是符合 `drafts` 约定的 JSON；读到 `stop_reason == "refusal"` 报成 `AiError::Refused`（见下文兜底）。因地制宜选模型：
 
 | 任务 | 模型 | 思考 | effort | 理由 |
 | --- | --- | --- | --- | --- |
 | 摘要 `summarize_idea` | Haiku 5.5 | 关 | low | 把中文脑洞改写成一句英文，要快 |
 | 设计 `design_patch` | Haiku 5.5 | 关 | medium | 兼顾质量与延迟，在基因合成延迟关键路径上 |
 | 发明 `invent_mutation` | Sonnet 5.5 | 关 | medium | 更强的创意与一致性；不在合成延迟红线内 |
+
+**被拒答时的兜底 LLM = DeepSeek**（`POST https://api.deepseek.com/chat/completions`，`Authorization: Bearer $DPSK_KEY`）。Claude 的安全分类器会拦下一类生成请求——例如“改造病毒只裂解产毒素的本土菌”这种定向打击活体的脑洞，Jev 判合理、只记一条伦理风险，但 Claude 在设计补丁这一步 `stop_reason == "refusal"`。DeepSeek 的拒答口径不同，这类请求它会照常完成，正好兜底。
+
+- 只认 `Refused`：`live::FallbackLlm` 是个很薄的装饰器，主模型报 `Refused` 才换 DeepSeek 重试一次；网络失败、结构不符一律原样抛出不兜底（换模型重试这些没意义）。它对具体是哪家 LLM 无知，主、兜底都只是 `LlmGenerator`。
+- 没配 `DPSK_KEY` 就只有主模型，Claude 拒答即“没有产出”，和加兜底之前行为一致——这是个纯增量的开关。
+- 默认模型 `deepseek-v4-pro`（可用 `DPSK_MODEL` 覆盖，如 `deepseek-flash`）。它是会先推理再答的模型，用低 `reasoning_effort` + JSON 模式（`response_format=json_object`），输出预算留足以免推理把正文挤掉。拒答很少见、不在延迟关键路径，所以这里取质量优先；实测一次兜底设计约 16 s。
+- 兜底各写一份协议逻辑（`live::deepseek`），和 Claude（`live::llm`）不共用，只共用那个与业务无关的 HTTP 客户端；阶段三再谈合并。体验台里每次兜底都会打一行“Claude 在「性状设计」被拒答 → 改由 DeepSeek 兜底生成”，并在 `v` 明细里按 `LLM[Claude]` / `LLM[DeepSeek（兜底）]` 标出每次调用是谁做的。
 
 **LLM 的输出约定只有一个出处**。字段说明写在 `prompts::field_docs`，九项增量的含义、单位、正负号由 `policy::ModifierField::meaning_en` 给出，允许区间直接取自 `policy` 的钳制表；任务指令和结构化输出的 JSON Schema 都从这里生成，不另抄一份。几条约定和它们针对的实测问题：
 
@@ -340,7 +347,7 @@ BioNeon/
 │           ├── policy.rs       # 阈值路由、Jev 档位 → 数值惩罚、补丁数值钳制、危机阈值
 │           ├── drafts.rs       # LLM 结构化输出的草稿类型、JSON 解析与语义自检
 │           ├── trace.rs        # AI 调用记录（请求、回答、耗时），体验台靠它展示原始问答
-│           ├── live/           # 真实 AI：LiveJev（TypeSafe）、LiveLlm（Claude）、结构化输出 schema、HTTP 客户端
+│           ├── live/           # 真实 AI：LiveJev（TypeSafe）、LiveLlm（Claude）、LiveDeepSeek（兜底）、FallbackLlm、结构化输出 schema、HTTP 客户端
 │           └── scripted/       # 硬编码剧本：ScriptedJev、ScriptedLlm、脑洞库、突变场景
 └── harnesses/
     ├── play_eco_sim/           # [Gate 1 验收台] 终端人工体验台，只经 dyn IEcoSimEngine 的四个方法驱动

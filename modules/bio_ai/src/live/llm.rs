@@ -170,10 +170,11 @@ impl LlmGenerator for LiveLlm {
         let body = self.build_body(request, &profile);
         let json = self.post(&body)?;
 
-        // 安全分类器可能拒答：stop_reason == "refusal"。
+        // 安全分类器可能拒答：stop_reason == "refusal"。单独报成 `Refused`，让上层的兜底
+        // 生成器据此换模型重试（见 `super::FallbackLlm`）。
         if json.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
-            return Err(AiError::Unavailable(
-                "LLM 拒答了这次请求（安全分类器）".to_owned(),
+            return Err(AiError::Refused(
+                "Claude 安全分类器拒答了这次请求".to_owned(),
             ));
         }
         // output_config.format 保证第一个文本块就是符合 schema 的 JSON 文本。

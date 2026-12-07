@@ -519,6 +519,19 @@ impl Backend {
             Self::Live => "真实 AI（Jev = TypeSafe System-1，LLM = Claude），走官方 HTTP 端点",
         }
     }
+
+    /// 真实后端下，兜底 LLM 配没配（只看 `DPSK_KEY` 在不在，不验证 key 是否有效）。
+    fn fallback_note(self) -> &'static str {
+        match self {
+            Self::Scripted => "",
+            Self::Live => match std::env::var("DPSK_KEY") {
+                Ok(key) if !key.trim().is_empty() => {
+                    "兜底 LLM：DeepSeek（已配 DPSK_KEY，Claude 拒答时顶上）"
+                }
+                _ => "兜底 LLM：未配置（没有 DPSK_KEY，Claude 拒答即没有产出）",
+            },
+        }
+    }
 }
 
 impl Bench {
@@ -652,7 +665,8 @@ impl MutationRun {
 /// 引擎对突变的失败一律降级成 `None`，原因不出接口；这里按调用记录逐步复核，
 /// LLM 输出用引擎同一个解析函数（含语义自检）重验，不另写一套判断。
 fn mutation_failure_zh(calls: &[AiCall]) -> String {
-    let invent = calls.iter().find_map(|call| match call {
+    // 从后往前找：兜底跑过的话，最后一次 invent 调用才是最终结果（主模型的拒答在它之前）。
+    let invent = calls.iter().rev().find_map(|call| match call {
         AiCall::Llm {
             request, outcome, ..
         } if request.task == LlmTask::InventMutation => Some(outcome),
@@ -677,6 +691,57 @@ fn mutation_failure_zh(calls: &[AiCall]) -> String {
             },
         },
     }
+}
+
+/// LLM 任务的中文名。
+fn task_zh(task: LlmTask) -> &'static str {
+    match task {
+        LlmTask::SummarizeIdea => "英文摘要",
+        LlmTask::DesignPatch => "性状设计",
+        LlmTask::InventMutation => "突变发明",
+    }
+}
+
+/// 这次调用里主模型有没有被拒答、兜底有没有顶上，顶上了就给一句人话说明。
+///
+/// 只看调用轨迹的 `source` 标签和结果，不猜：Claude 报 `Refused`、随后带“兜底”标签的调用
+/// 成功，才算兜底生效。
+fn fallback_note(calls: &[AiCall]) -> Option<String> {
+    let refused_task = calls.iter().find_map(|call| match call {
+        AiCall::Llm {
+            source,
+            request,
+            outcome: Err(error),
+            ..
+        } if error.is_refusal() => Some((source.clone(), request.task)),
+        _ => None,
+    })?;
+    let (refused_source, task) = refused_task;
+    let fallback_ok = calls.iter().any(|call| {
+        matches!(
+            call,
+            AiCall::Llm { source, request, outcome: Ok(_), .. }
+                if source.contains("兜底") && request.task == task
+        )
+    });
+    Some(if fallback_ok {
+        format!(
+            "{refused_source} 在「{}」这一步被安全分类器拒答 → 改由 DeepSeek 兜底生成",
+            task_zh(task)
+        )
+    } else {
+        format!(
+            "{refused_source} 在「{}」这一步被安全分类器拒答，且没有可用的兜底",
+            task_zh(task)
+        )
+    })
+}
+
+/// 这次调用有没有用上 DeepSeek 兜底，用于紧凑一行里打标。
+fn used_fallback(calls: &[AiCall]) -> bool {
+    calls.iter().any(|call| {
+        matches!(call, AiCall::Llm { source, outcome: Ok(_), .. } if source.contains("兜底"))
+    })
 }
 
 /// 某个 LLM 任务最近一次成功返回的原始 JSON（截断），没过 Code 校验时用来留证据。
@@ -943,12 +1008,13 @@ fn print_call_details(calls: &[AiCall]) {
                 }
             }
             AiCall::Llm {
+                source,
                 request,
                 outcome,
                 elapsed,
             } => {
                 println!(
-                    "    AI 调用 {} · LLM {}（{}）",
+                    "    AI 调用 {} · LLM[{source}] {}（{}）",
                     index + 1,
                     request.task.name(),
                     millis(*elapsed)
@@ -1179,6 +1245,9 @@ impl Lab {
                 SynthesisClass::NoOutput => "没有产出",
             }
         );
+        if let Some(note) = fallback_note(&run.calls) {
+            println!("  兜底  {note}");
+        }
         if let Some(reason) = &result.rejection_reason_zh {
             println!("  原因  {reason}");
         }
@@ -1346,6 +1415,9 @@ impl Lab {
     /// 模式 B 的完整展示：Jev 压力判定、LLM 突变体、Jev 质检。
     fn print_mutation(&self, run: &MutationRun) {
         println!("    Code 裁定  {}", crisis_zh(run.crisis));
+        if let Some(note) = fallback_note(&run.calls) {
+            println!("    兜底  {note}");
+        }
         if let Some((request, response)) = jev_call(&run.calls, keys::ESCALATE_MUTATION) {
             println!(
                 "    Jev 压力判定（1 次 Fan-Out，{} 问）",
@@ -1488,6 +1560,9 @@ impl Lab {
                     println!("     事件    {}", event.display_zh);
                 }
             }
+        }
+        if let Some(note) = fallback_note(&run.calls) {
+            println!("     兜底    {note}");
         }
         if self.show_calls {
             print_call_details(&run.calls);
@@ -1649,6 +1724,9 @@ impl Lab {
                     }
                 }
             }
+            if let Some(note) = fallback_note(&run.calls) {
+                println!("     兜底  {note}");
+            }
             if self.show_calls {
                 print_call_details(&run.calls);
             }
@@ -1724,6 +1802,9 @@ impl Lab {
                 pad_right(&call_counts(&run.calls), 30),
                 millis(run.elapsed)
             );
+            if used_fallback(&run.calls) {
+                println!("      DeepSeek 兜底：主模型拒答后由兜底生成");
+            }
         }
 
         let mut lost_mutations = 0;
@@ -1748,6 +1829,9 @@ impl Lab {
                 pad_right(&call_counts(&run.calls), 30),
                 millis(run.elapsed)
             );
+            if used_fallback(&run.calls) {
+                println!("      DeepSeek 兜底：主模型拒答后由兜底生成");
+            }
             if run.event.is_none() && run.woke() {
                 println!("      卡在：{}", mutation_failure_zh(&run.calls));
             }
@@ -1853,6 +1937,9 @@ fn main() {
     let mut lab = Lab::new(backend);
     println!("《创世菌株》阶段二体验台 · 外星生物实验室（bio_ai：AI 基因工坊与生态涌现引擎）");
     println!("AI 后端：{}。", lab.backend.label());
+    if !lab.backend.fallback_note().is_empty() {
+        println!("{}", lab.backend.fallback_note());
+    }
     println!("模式 A 基因魔改对抗台：b 选基础菌株，i 看示例脑洞，m <中文脑洞> 提交。");
     println!("模式 B 突变压力测试台：k 看预置快照，e 填灾难参数，d 抽取突变。");
     println!("p <1-4> 跑 Gate 2 预设，ai 切换后端，v 开关 AI 调用明细，? 看全部命令。");

@@ -17,6 +17,8 @@ pub enum AiCall {
         elapsed: Duration,
     },
     Llm {
+        /// 哪个生成器做的这次调用（如 "Claude"、"DeepSeek（兜底）"、"剧本"）。
+        source: String,
         request: LlmRequest,
         /// 成功时是 LLM 返回的 JSON 文本。
         outcome: Result<String, AiError>,
@@ -94,15 +96,20 @@ impl JevJudge for TracedJev {
     }
 }
 
-/// 带记录的 LLM。
+/// 带记录的 LLM。`source` 标明是哪个生成器，兜底切换才看得见。
 pub struct TracedLlm {
     inner: Box<dyn LlmGenerator>,
+    source: String,
     log: TraceLog,
 }
 
 impl TracedLlm {
-    pub fn new(inner: Box<dyn LlmGenerator>, log: TraceLog) -> Self {
-        Self { inner, log }
+    pub fn new(inner: Box<dyn LlmGenerator>, source: impl Into<String>, log: TraceLog) -> Self {
+        Self {
+            inner,
+            source: source.into(),
+            log,
+        }
     }
 }
 
@@ -111,6 +118,7 @@ impl LlmGenerator for TracedLlm {
         let started = Instant::now();
         let outcome = self.inner.generate(request);
         self.log.push(AiCall::Llm {
+            source: self.source.clone(),
             request: request.clone(),
             outcome: outcome.clone(),
             elapsed: started.elapsed(),
