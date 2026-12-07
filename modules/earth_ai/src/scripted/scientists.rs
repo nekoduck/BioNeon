@@ -60,6 +60,15 @@ fn chen(reading: &TheatreReading, open_conflict: bool) -> String {
         };
     }
 
+    // 越过胜利线的那一年。
+    if let Some(win) = &year.win {
+        return format!(
+            "Dr. Chen：“宜居指数 {}，过了 {} 这条线。我把遥测从头到尾又核了一遍，没有一个数字需要改。\
+             总工，这一次不用我签字——数据自己签了。”",
+            win.level, win.line
+        );
+    }
+
     // 旧承诺到期、数据没兑现：先把话说清楚是谁许的愿。
     if let Some(promise) = &reading.due_promise {
         if !promise.kept(scene) && year.tone != Tone::Honest {
@@ -104,6 +113,26 @@ fn chen(reading: &TheatreReading, open_conflict: bool) -> String {
             "Dr. Chen：“今年的数据撑不起‘{catch}’这几个字。\
              数据没有变坏，但也请不要替它说它没说过的话。”"
         ),
+        // 别的数字在涨，气温却在往下掉：好消息照认，这条曲线必须点出来。
+        (Tone::Honest | Tone::Neutral, Scene::Breakthrough | Scene::Progress)
+            if year.cooling_zh().is_some() =>
+        {
+            let gains = year
+                .bright_zh()
+                .unwrap_or_else(|| "今年涨上去的那几项".to_owned());
+            let cooling = year.cooling_zh().unwrap_or_default();
+            if scene == Scene::Breakthrough {
+                format!(
+                    "Dr. Chen：“{gains}，我核了三遍，数字站得住。可同一份遥测里，{cooling}。\
+                     这条曲线不拐头，‘突破’两个字我不敢签——请把这一条也写进通稿。”"
+                )
+            } else {
+                format!(
+                    "Dr. Chen：“{gains}，这些数字经得起复核。但{cooling}，方向是反的。\
+                     总工，再投新菌株之前，我想先弄明白热量是从哪儿漏掉的。”"
+                )
+            }
+        }
         (Tone::Honest | Tone::Neutral, Scene::Breakthrough) => format!(
             "Dr. Chen：“{bright}。我核了三遍，又请外审组核了一遍。\
              总工，这一次您可以放心用‘突破’这个词了——它是数据自己挣来的。”"
@@ -146,11 +175,35 @@ fn vance(reading: &TheatreReading, open_conflict: bool) -> String {
     let bright = year.bright_or_flat_zh();
 
     if open_conflict {
+        // 坏年份接着坏年份的时候，他不会把同一封邮件发三遍。
+        return match year.turn % 3 {
+            1 => format!(
+                "【内部邮件】发件人：Dr. Vance｜主题：反对提案——停止“自杀式公关”\n\
+                 “{dark}。这种年份最需要的是时间，而时间是用故事换的；总工却在发布会上把底牌全亮了。\
+                 我提议：下一场发布会由我来讲。否则，请批准我带着产氧通路的专利去 ApexVC 的孵化器。”\n\
+                 Dr. Chen 回复全员：“Vance 博士，数据不会因为换一个人念就变好看。”"
+            ),
+            2 => format!(
+                "【内部邮件】发件人：Dr. Vance｜主题：账上的钱还能撑几个回合？\n\
+                 “{dark}。我不是要谁撒谎，我只问一件事：照这样一场接一场地自曝，下一发火箭的钱从哪儿来？\
+                 我的方案放在各位桌上了：数据照发，标题换我来写。”\n\
+                 Dr. Chen 回复全员：“标题也是数据的一部分，Vance 博士。”"
+            ),
+            _ => format!(
+                "【内部邮件】发件人：Dr. Vance｜主题：请把我从发布会名单上划掉\n\
+                 “{dark}。又是一场把伤口摊给镜头看的发布会。我不反对认错，我反对的是只会认错。\
+                 从今天起，我的组不再为这种通稿提供图表。”\n\
+                 Dr. Chen 回复全员：“图表我来做。认错至少不用返工。”"
+            ),
+        };
+    }
+
+    // 越过胜利线的那一年。
+    if let Some(win) = &year.win {
         return format!(
-            "【内部邮件】发件人：Dr. Vance｜主题：反对提案——停止“自杀式公关”\n\
-             “{dark}。这种年份最需要的是时间，而时间是用故事换的；总工却在发布会上把底牌全亮了。\
-             我提议：下一场发布会由我来讲。否则，请批准我带着产氧通路的专利去 ApexVC 的孵化器。”\n\
-             Dr. Chen 回复全员：“Vance 博士，数据不会因为换一个人念就变好看。”"
+            "Dr. Vance：“过线了——宜居指数 {}！我早说过，这颗星球缺的从来不是数据，是胆子。\
+             总工，第二颗星球的 PPT 我今晚就开始做。”",
+            win.level
         );
     }
 

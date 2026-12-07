@@ -245,7 +245,12 @@ pub fn covenant_outcome_en(closure: Option<&CovenantClosure>) -> &'static str {
 pub mod field_docs {
     pub const LANGUAGE_RULE: &str = "Language rule: every field whose name ends in _zh must be \
         written entirely in Simplified Chinese (简体中文); names such as ApexVC, Dr. Chen and \
-        Dr. Vance may appear as-is. Every field whose name ends in _en must be in English.";
+        Dr. Vance may appear as-is. Every field whose name ends in _en must be in English. \
+        The planet is Rust-1, 锈铁荒漠 in Chinese: a Mars-like world, but not Mars, so never \
+        call it 火星. Write money the way the state does, as a number followed by M$ (120 M$), \
+        not converted into 亿 or 百万. State keys and their English values are internal labels: \
+        never copy one into a _zh field. Name an investor condition in Chinese: \
+        compress_timeline is 压缩工期, layoffs is 裁员, commercial_strain is 塞入商业菌株.";
     /// 所有剧场任务共用的事实纪律：叙事单向从属于 Code 账本。
     pub const FACT_RULE: &str = "The game has already settled the money and the mood; you only \
         write the words. Every number you mention must appear in the state, and nothing you \
@@ -347,7 +352,12 @@ fn turn_theatre_instruction() -> String {
          government grant and the VC covenant. When promises_due_now is not 'none', throw that promise back at \
          the chief engineer: promise_quotes_zh holds the original Chinese words when the core \
          memories kept them, and the first headline (and the crisis opening, when wanted) must \
-         quote them word for word in “…” and set them against the reading in promises_due_now. Write only the sections listed in sections_wanted.\n{}\n\
+         quote them word for word in “…” and set them against the reading in promises_due_now. \
+         core_memories also carries what happened on the planet this year: an entry dated with \
+         the current turn (T<turn>) saying the planet froze into an iceball, or that the iceball \
+         thawed, is this year's biggest story and one headline must report it; other entries \
+         dated with the current turn (a mutant strain, a commercial strain on board) may be \
+         worked in where they fit. Write only the sections listed in sections_wanted.\n{}\n\
          Output JSON fields:\n{}",
         field_docs::FACT_RULE,
         field_docs::LANGUAGE_RULE,
@@ -991,8 +1001,10 @@ pub fn memory_keep(events: &[WorldEvent]) -> JevRequest {
             &format!(
                 "Will event_{position} still matter several turns from now: as a promise, \
                  covenant, scandal or inquiry outcome that can be held against the project, or \
-                 as a lasting change to the planet? Routine bookkeeping and ordinary yearly \
-                 coverage do not."
+                 as a turning point for the planet (it froze over or thawed, a strain landed, \
+                 mutated or died out, a reading crossed its target)? Routine bookkeeping, \
+                 ordinary yearly coverage, a rocket launch and the yearly atmosphere readout \
+                 do not."
             ),
         ));
     }

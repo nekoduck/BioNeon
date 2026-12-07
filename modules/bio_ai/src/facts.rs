@@ -86,7 +86,7 @@ impl Crisis {
             Self::MethaneRunaway => {
                 "runaway heating: the planet is overheating fast while methane producers thrive"
             }
-            Self::DieOff => "mass die-off of the engineered strains with no single dominant cause",
+            Self::DieOff => "mass die-off of the engineered strains",
             Self::Ambiguous => {
                 "no single decisive crisis: moderate stress that the judge rated as pivotal"
             }
@@ -114,6 +114,9 @@ pub struct StrainFact {
     pub toxin_clear_rate: f64,
     /// 变异风险 (0~1)：基因工坊按 Jev 判的基因不稳定程度累加上来的。
     pub mutation_risk: f64,
+    /// 耐温区间 (°C)。
+    pub temp_min: f64,
+    pub temp_max: f64,
     /// 本回合结算前的生物量。
     pub before: f64,
     /// 本回合结算后的生物量；0 即灭绝。
@@ -202,6 +205,8 @@ impl PressureFacts {
                     ch4_delta: strain.ch4_delta,
                     toxin_clear_rate: strain.toxin_clear_rate,
                     mutation_risk: strain.mutation_risk,
+                    temp_min: strain.temp_min,
+                    temp_max: strain.temp_max,
                     before,
                     after,
                     traits_en: prompts::strain_brief_en(strain),
@@ -269,6 +274,42 @@ impl PressureFacts {
             Crisis::Ambiguous
         } else {
             Crisis::Calm
+        }
+    }
+
+    /// 工程菌在减少时，Code 自己算得出来的死因：这一年开头的气温超出了跌得最惨那株菌的耐温区间。
+    ///
+    /// 仿真按年初的气温结算冻死和热死，所以这里用的也是年初的气温（现在的气温减去这一年的变化）。
+    /// 别的死因（饿死、被捕食）从快照里算不出来，返回 `None`。
+    pub fn die_off_cause_en(&self) -> Option<String> {
+        let fact = self.most_declined()?;
+        let start_temp_c = self.temp_c - self.temp_change_c;
+        if start_temp_c < fact.temp_min {
+            Some(format!(
+                "cold: the year began at {start_temp_c:.1} C, below the {:.1} C tolerance floor \
+                 of {}, and its cells froze to death",
+                fact.temp_min, fact.id,
+            ))
+        } else if start_temp_c > fact.temp_max {
+            Some(format!(
+                "heat: the year began at {start_temp_c:.1} C, above the {:.1} C tolerance ceiling \
+                 of {}, and its cells died of heat",
+                fact.temp_max, fact.id,
+            ))
+        } else {
+            None
+        }
+    }
+
+    /// 给 LLM 看的叙事落点：Code 的危机裁定，算得出死因时把死因一并写上。
+    ///
+    /// 大规模死亡而又算不出死因时照实说“没有单一主因”。
+    pub fn decisive_pressure_en(&self, crisis: Crisis) -> String {
+        let verdict = crisis.describe_en();
+        match (self.die_off_cause_en(), crisis) {
+            (Some(cause), _) => format!("{verdict}; what killed the engineered cells: {cause}"),
+            (None, Crisis::DieOff) => format!("{verdict} with no single dominant cause"),
+            (None, _) => verdict.to_owned(),
         }
     }
 

@@ -48,7 +48,7 @@ impl BioAiEngine {
 
     /// 硬编码阶段的装配：剧本 Jev + 剧本 LLM，不发任何网络请求。
     pub fn scripted() -> Self {
-        Self::new(Box::new(ScriptedJev), Box::new(ScriptedLlm::default()))
+        Self::new(Box::new(ScriptedJev), Box::new(ScriptedLlm))
     }
 
     /// 同 [`BioAiEngine::scripted`]，并记录每一次 AI 调用，供体验台展示原始问答与耗时。
@@ -56,11 +56,7 @@ impl BioAiEngine {
         let log = TraceLog::new();
         let engine = Self::new(
             Box::new(TracedJev::new(Box::new(ScriptedJev), log.clone())),
-            Box::new(TracedLlm::new(
-                Box::new(ScriptedLlm::default()),
-                "剧本",
-                log.clone(),
-            )),
+            Box::new(TracedLlm::new(Box::new(ScriptedLlm), "剧本", log.clone())),
         );
         (engine, log)
     }

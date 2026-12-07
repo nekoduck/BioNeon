@@ -9,6 +9,8 @@ members = [
     "harnesses/play_eco_sim", # [Gate 1 验收台] 终端人工体验台
     "harnesses/play_bio_ai",  # [Gate 2 验收台] 外星生物实验室
     "harnesses/play_earth_ai", # [Gate 3 验收台] 硅谷画饼与危机公关文字模拟器
+    "orchestrator",           # [阶段四] 主循环编排器：五步时序总装三个引擎
+    "harnesses/play_mvp",     # [Gate 4 验收台] 终端双屏：外星观测站 + 地球指挥部
 ]
 
 [workspace.package]
@@ -23,8 +25,11 @@ ai_infra = { path = "infra/ai_infra" }
 eco_sim = { path = "modules/eco_sim" }
 bio_ai = { path = "modules/bio_ai" }
 earth_ai = { path = "modules/earth_ai" }
+orchestrator = { path = "orchestrator" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# float_roundtrip：存档里的浮点数读回来要逐位还原。默认的快速解析偶尔差最后一位，
+# 读档后的星球就和存档前的不是同一颗了。
+serde_json = { version = "1", features = ["float_roundtrip"] }
 libm = "0.2"
 
 [workspace.lints.rust]

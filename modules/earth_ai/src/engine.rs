@@ -726,10 +726,7 @@ fn turn_events(
                      project's public line and the telemetry (Jev scandal probability {:.2}).",
                     verdict.media_scandal
                 ),
-                format!(
-                    "媒体暴雷：通稿和遥测的差距被扒了出来（Jev 暴雷概率 {:.2}）",
-                    verdict.media_scandal
-                ),
+                "媒体暴雷：通稿和遥测的差距被扒了出来".to_owned(),
             ));
         }
         if settlement.grant_block == Some(GrantBlock::LowPublicHype) {
@@ -754,10 +751,7 @@ fn turn_events(
                      probability {:.2}).",
                     verdict.team_conflict
                 ),
-                format!(
-                    "团队矛盾公开化：{name} 就今年的发布会口径正式提出异议（Jev 矛盾概率 {:.2}）",
-                    verdict.team_conflict
-                ),
+                format!("团队矛盾公开化：{name} 就今年的发布会口径正式提出异议"),
             ));
         }
     }

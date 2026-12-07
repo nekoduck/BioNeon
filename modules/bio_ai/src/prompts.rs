@@ -105,8 +105,9 @@ pub mod field_docs {
     /// 每个任务指令开头的语言规则。字段说明本身是英文写的，不把语言要求单独讲清楚，
     /// 模型容易跟着说明的语言把中文字段写成英文。
     pub const LANGUAGE_RULE: &str = "Language rule: every field whose name ends in _zh must be \
-        written entirely in Simplified Chinese (简体中文); strain ids may appear as-is. Every \
-        field whose name ends in _en must be in English.";
+        written entirely in Simplified Chinese (简体中文) with full-width Chinese punctuation \
+        (，。：；); strain ids may appear as-is. Every field whose name ends in _en must be in \
+        English.";
     pub const SUMMARY_EN: &str = "One concise English sentence that keeps every claimed \
         capability and every stated cost or trade-off of the player's idea, and adds nothing.";
     // `_zh` 字段的说明用中文写：说明的语言就是内容的语言，模型不会被英文说明带成英文。
@@ -375,8 +376,9 @@ pub fn design_patch(
 const DIRECTION_DESCRIPTIONS: [(&str, &str); 5] = [
     (
         "symbiosis",
-        "survivors of a cold or lethal crash pair up with another organism to endure, trading \
-         metabolites for shelter",
+        "survivors of a cold or lethal crash pair up with surviving native organisms to endure, \
+         trading metabolites for shelter; only possible while native life is still present \
+         (native_biomass above 0)",
     ),
     (
         "predation",
@@ -386,7 +388,7 @@ const DIRECTION_DESCRIPTIONS: [(&str, &str); 5] = [
     (
         "runaway_growth",
         "a deregulated strain grows or emits gas without control, as under runaway heating or a \
-         chaotic die-off",
+         chaotic die-off, including a die-off that leaves the survivors with no native partner",
     ),
     (
         "parasitic_escape",
@@ -446,7 +448,8 @@ pub fn mutation_pressure(facts: &PressureFacts) -> JevRequest {
 /// 突变第 2 步（LLM）：压力过线后，发明一个涌现突变体。
 ///
 /// 在 Jev 看过的事实之外，再给 LLM 两项 Code 算好的东西：危机裁定（叙事落点，
-/// 免得它从原始数字里自己估量轻重）和活着的菌株的当前数值（补丁量级参照）。
+/// 免得它从原始数字里自己估量轻重；工程菌是冻死或热死的，死因一并写上）
+/// 和活着的菌株的当前数值（补丁量级参照）。
 /// 这两项不进 Jev 的 state，Jev 的判定口径不变。
 pub fn invent_mutation(
     facts: &PressureFacts,
@@ -459,7 +462,7 @@ pub fn invent_mutation(
         instruction: invent_mutation_instruction(),
         state: facts
             .to_state()
-            .with(keys::DECISIVE_PRESSURE, crisis.describe_en())
+            .with(keys::DECISIVE_PRESSURE, facts.decisive_pressure_en(crisis))
             .with(keys::LIVING_STRAIN_TRAITS, facts.living_traits_en())
             .with(keys::JEV_MUTATION_DIRECTION, direction_choice(direction))
             .with(keys::JEV_COLLAPSE_RISK, collapse_risk.to_string()),

@@ -138,8 +138,8 @@ impl IEcoSimEngine for EcoSimEngine {
     fn deploy_strain(&mut self, strain: StrainSpec, payload_tier: PayloadTier) {
         let year = self.planet.turn;
         let (tier_en, tier_zh) = match payload_tier {
-            PayloadTier::Probe => ("probe", "探针"),
-            PayloadTier::Ark => ("ark", "方舟"),
+            PayloadTier::Probe => ("A probe", "探针"),
+            PayloadTier::Ark => ("An ark", "方舟"),
         };
         let (payload, sheltered) = match launch::land(payload_tier, &mut self.rng) {
             Landing::Crashed => {
@@ -176,7 +176,7 @@ impl IEcoSimEngine for EcoSimEngine {
                     year,
                     0.2,
                     format!(
-                        "A {tier_en} resupplied strain '{}' ({}): biomass {stock_before:.1} -> {:.1}.",
+                        "{tier_en} resupplied strain '{}' ({}): biomass {stock_before:.1} -> {:.1}.",
                         colony.name, colony.id, colony.biomass
                     ),
                     format!(
@@ -190,7 +190,7 @@ impl IEcoSimEngine for EcoSimEngine {
                     year,
                     0.3,
                     format!(
-                        "A {tier_en} delivered strain '{}' ({}) with biomass {payload:.0}.",
+                        "{tier_en} delivered strain '{}' ({}) with biomass {payload:.0}.",
                         strain.name, strain.id
                     ),
                     format!(

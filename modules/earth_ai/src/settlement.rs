@@ -176,7 +176,7 @@ pub fn settle_turn(
             } else if terms.is_due(turn) && terms.final_notice {
                 covenant_penalty = terms.clawback_musd;
                 earth.active_covenant.clear();
-                earth.vc_patience += policy::COVENANT_EXIT_PATIENCE;
+                earth.vc_patience = policy::vc_patience_after_exit(earth.vc_patience);
                 covenant_closure = Some(CovenantClosure::AutoClawback(terms.clone()));
             } else {
                 // 条款还在：把这一年的进度写回账本。
@@ -373,7 +373,7 @@ pub fn rule_hearing(
                 // 全额追回：ApexVC 撤资，对赌作废。
                 ruling.vc_exit = true;
                 earth.active_covenant.clear();
-                earth.vc_patience += policy::COVENANT_EXIT_PATIENCE;
+                earth.vc_patience = policy::vc_patience_after_exit(earth.vc_patience);
             } else {
                 ruling.condition = condition;
                 let terms = policy::grace_terms(condition);

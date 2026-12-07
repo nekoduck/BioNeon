@@ -6,7 +6,7 @@
 use contracts::CrisisKind;
 
 use super::scenes::{
-    Band, CovenantOutcome, DuePromise, GrantStatus, Scene, TheatreReading, figure,
+    Band, CovenantOutcome, DuePromise, GrantStatus, IceNews, Scene, TheatreReading, WinNews, figure,
 };
 use super::statements::Tone;
 
@@ -26,6 +26,8 @@ enum Beat<'a> {
     ScamRepeat,
     /// 暴雷。
     ScamBurst,
+    /// 宜居指数越过胜利线：整局里最大的一条新闻。
+    Victory(&'a WinNews),
     /// 承诺到期，数据是突破：算兑现了。
     PromiseKept(&'a DuePromise),
     /// 承诺到期没兑现，但自己先认了账。
@@ -34,6 +36,10 @@ enum Beat<'a> {
     AutoClawback,
     /// 对赌达标。
     CovenantMet,
+    /// 星球冻成了冰球。
+    FrozeOver,
+    /// 冰球解冻。
+    Thawed,
     /// 本土菌群大量死亡：生态殖民争议。
     EcoColonial,
     /// 拨款批了，却因为没人关注被搁置。
@@ -71,6 +77,10 @@ fn beat(reading: &TheatreReading) -> Beat<'_> {
             _ => Beat::ScamBurst,
         };
     }
+    // 越过胜利线：这一年别的事都排在它后面。
+    if let Some(win) = &year.win {
+        return Beat::Victory(win);
+    }
     if let Some(promise) = &reading.due_promise {
         return if promise.kept(scene) {
             Beat::PromiseKept(promise)
@@ -82,6 +92,12 @@ fn beat(reading: &TheatreReading) -> Beat<'_> {
         CovenantOutcome::AutoClawback => return Beat::AutoClawback,
         CovenantOutcome::Fulfilled => return Beat::CovenantMet,
         CovenantOutcome::None => {}
+    }
+    // 星球冻住、化开，比这一年别的数字都大。
+    match year.ice {
+        IceNews::FrozeOver => return Beat::FrozeOver,
+        IceNews::Thawed => return Beat::Thawed,
+        IceNews::None => {}
     }
     if year.native_crash() {
         return Beat::EcoColonial;
@@ -140,6 +156,8 @@ pub fn cover(reading: &TheatreReading) -> Coverage {
     let fallout = capital_fallout_zh(reading);
     // 有坏数据说坏数据，没有就说好数据。
     let telemetry = year.dark_zh().unwrap_or_else(|| bright.clone());
+    // 归到“平淡”的年份里，遥测上也可能有一项在动：有就照实写，不硬说原地踏步。
+    let movement = year.movement_zh();
 
     let (first, second, comment) = match beat(reading) {
         Beat::Callback(promise) => {
@@ -270,6 +288,79 @@ pub fn cover(reading: &TheatreReading) -> Coverage {
             format!("《寰宇科学评论》：{bright}——对赌要求的累计提升已经做到"),
             "热评｜@深空打工人：原来对赌是真能赢的，我一直以为那是写进合同里吓人的。".to_owned(),
         ),
+        Beat::FrozeOver => {
+            let froze = year.froze_zh().unwrap_or_else(|| dark.clone());
+            // 氧气在涨、甲烷在掉：冻住的原因写得出来。
+            let oxidation = year.o2 > 0.0 && year.ch4 < 0.0;
+            (
+                match year.tone {
+                    Tone::Hype => format!("《冷湖调查》：发布会没提的那一行遥测：{froze}"),
+                    Tone::Honest => {
+                        format!("《寰宇科学评论》：{froze}——项目组没有遮掩，完整遥测同步公开")
+                    }
+                    Tone::Neutral => {
+                        format!("《冷湖调查》：通稿只有两行，遥测上只有一件事：{froze}")
+                    }
+                    Tone::Silent => {
+                        format!("《冷湖调查》：项目组今年没有开口，遥测替它说了：{froze}")
+                    }
+                },
+                if oxidation {
+                    format!(
+                        "《寰宇科学评论》：含氧量一年上升 {} 个百分点，烧掉的是保温用的甲烷——地质学管这叫“大氧化事件”",
+                        figure(year.o2, 2)
+                    )
+                } else {
+                    "《寰宇科学评论》：温室效应崩塌，冰盖合拢；学界要求项目组说明下一步打算".to_owned()
+                },
+                if oxidation {
+                    "热评｜@前审稿人老周：上一回产氧的细菌把自己的星球冻成冰球，是二十四亿年前的地球。这门课，我们花大价钱重修了一遍。"
+                        .to_owned()
+                } else {
+                    "热评｜@深空打工人：改造行星改成了速冻行星，这算哪门子的宜居？".to_owned()
+                },
+            )
+        }
+        Beat::Victory(win) => {
+            let WinNews { level, line } = win;
+            (
+                format!(
+                    "《寰宇科学评论》：宜居指数达到 {level}，越过 {line} 的宜居线——锈铁荒漠成了第一颗被微生物改造到能住人的星球"
+                ),
+                match year.tone {
+                    Tone::Hype => {
+                        format!("《星环财经》：“{catch}”——这一回，遥测替总工把话说完了")
+                    }
+                    Tone::Honest => {
+                        "《星环财经》：一场没有形容词的发布会，交出了一颗能住人的星球——创世菌株概念股全线涨停".to_owned()
+                    }
+                    Tone::Neutral => {
+                        "《星环财经》：通稿照旧只有两行，第二行是“宜居指数过线”——创世菌株概念股全线涨停".to_owned()
+                    }
+                    Tone::Silent => {
+                        "《星环财经》：项目组今年没有开口，遥测替它宣布了结果——创世菌株概念股全线涨停".to_owned()
+                    }
+                },
+                "热评｜@轨道韭菜：火箭、细菌、发布会，最后居然真换回来一颗星球。先别问房价。".to_owned(),
+            )
+        }
+        Beat::Thawed => {
+            let now = year.temp_now.map_or_else(String::new, |now| {
+                format!("地表均温回升到 {}°C，", figure(now, 1))
+            });
+            (
+                format!("《寰宇科学评论》：冰球解冻——{now}锈铁荒漠重新站上冰球线"),
+                match year.tone {
+                    Tone::Hype => {
+                        format!("《星环财经》：“{catch}”——这一次，温度计站在总工这一边")
+                    }
+                    Tone::Honest | Tone::Neutral | Tone::Silent => {
+                        "《星环财经》：冻住的星球被拉了回来，市场开始重新给创世菌株定价".to_owned()
+                    }
+                },
+                "热评｜@轨道韭菜：冻住那年没人敢说话，化了一度，评论区全是“我早就说过”。".to_owned(),
+            )
+        }
         Beat::EcoColonial => {
             let loss = year.native_loss_zh();
             match pick(2) {
@@ -357,7 +448,7 @@ pub fn cover(reading: &TheatreReading) -> Coverage {
         },
         Beat::EarnedMiracle => (
             format!("《寰宇科学评论》：没有形容词的发布会，交出了立项以来最硬的一组数据：{bright}"),
-            format!("《星环财经》：从不说大话的项目，今天不需要形容词——{money}"),
+            format!("《星环财经》：今天的发布会不需要形容词，数据自己会说话——{money}"),
             "热评｜@前审稿人老周：这个项目说有进展的时候，我头一回没先去翻遥测。信用就是这么攒出来的。"
                 .to_owned(),
         ),
@@ -376,16 +467,34 @@ pub fn cover(reading: &TheatreReading) -> Coverage {
         Beat::HonestQuiet => match pick(3) {
             0 => (
                 format!("《寰宇科学评论》：“{catch}”——创世菌株项目交出一份没有形容词的年报"),
-                "《星环财经》：没有故事的一年：锈铁荒漠原地踏步，资本转头去看下一个风口".to_owned(),
+                match &movement {
+                    Some(moved) => {
+                        format!("《星环财经》：没有故事的一年：{moved}，资本转头去看下一个风口")
+                    }
+                    None => "《星环财经》：没有故事的一年：锈铁荒漠原地踏步，资本转头去看下一个风口"
+                        .to_owned(),
+                },
                 "热评｜@轨道韭菜：实话谁不会说，可实话又不能让我的持仓翻倍。".to_owned(),
             ),
             1 => (
-                "《寰宇科学评论》：各项指标均在误差范围内，项目组主动公开完整遥测".to_owned(),
+                match &movement {
+                    Some(moved) => format!(
+                        "《寰宇科学评论》：{moved}——项目组主动公开完整遥测，没有多说一个字"
+                    ),
+                    None => "《寰宇科学评论》：各项指标均在误差范围内，项目组主动公开完整遥测"
+                        .to_owned(),
+                },
                 "《星环财经》：创世菌株热度走低，“老实人项目”正在被市场遗忘".to_owned(),
                 "热评｜@前审稿人老周：没有奇迹也敢开发布会，这本身就是个小奇迹。".to_owned(),
             ),
             _ => (
-                format!("《寰宇科学评论》：又是平静的一年：{bright}，项目组照实通报"),
+                match (&movement, year.cooling_zh()) {
+                    // 气温在往下掉的年份称不上“平静”。
+                    (Some(moved), Some(_)) => {
+                        format!("《寰宇科学评论》：项目组照实通报：{moved}")
+                    }
+                    _ => format!("《寰宇科学评论》：又是平静的一年：{bright}，项目组照实通报"),
+                },
                 "《星环财经》：发布会全程没有一句能做标题的话，本报记者尽力了".to_owned(),
                 "热评｜@深空打工人：这项目就像我的工资，稳定，且不涨。".to_owned(),
             ),
@@ -410,13 +519,19 @@ pub fn cover(reading: &TheatreReading) -> Coverage {
         Beat::RoutineFlat => match pick(2) {
             0 => (
                 "《星环财经》：创世菌株发布例行通报，通篇没有一个数字".to_owned(),
-                "《寰宇科学评论》：锈铁荒漠平静的一年：各项指标变化不大".to_owned(),
+                match &movement {
+                    Some(moved) => format!("《寰宇科学评论》：通稿没写的数字，遥测里有：{moved}"),
+                    None => "《寰宇科学评论》：锈铁荒漠平静的一年：各项指标变化不大".to_owned(),
+                },
                 "热评｜@深空打工人：这通稿我见过，去年也是它，换了个日期。".to_owned(),
             ),
             _ => (
                 "《星环财经》：创世菌株的年度通稿只有两行，分析师读了三遍，没读出一个数字"
                     .to_owned(),
-                "《寰宇科学评论》：遥测显示各项指标几乎没动，通稿对此没有异议".to_owned(),
+                match &movement {
+                    Some(moved) => format!("《寰宇科学评论》：遥测显示{moved}，通稿对此只字未提"),
+                    None => "《寰宇科学评论》：遥测显示各项指标几乎没动，通稿对此没有异议".to_owned(),
+                },
                 "热评｜@轨道韭菜：“有序推进”——往哪儿推，推了多少，你倒是说啊。".to_owned(),
             ),
         },
@@ -438,7 +553,12 @@ pub fn cover(reading: &TheatreReading) -> Coverage {
             ),
             1 => (
                 "《星环财经》：创世菌株今年没有发布会，也没有人问为什么".to_owned(),
-                "《寰宇科学评论》：锈铁荒漠无新事".to_owned(),
+                match &movement {
+                    Some(moved) => {
+                        format!("《寰宇科学评论》：遥测照常回传：{moved}，只是没有人替它开口")
+                    }
+                    None => "《寰宇科学评论》：锈铁荒漠无新事".to_owned(),
+                },
                 "热评｜@深空打工人：没有消息就是好消息？我前老板也这么说，后来公司没了。"
                     .to_owned(),
             ),

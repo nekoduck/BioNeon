@@ -525,6 +525,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
+name = "orchestrator"
+version = "0.1.0"
+dependencies = [
+ "bio_ai",
+ "contracts",
+ "earth_ai",
+ "eco_sim",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -559,6 +571,14 @@ version = "0.1.0"
 dependencies = [
  "contracts",
  "eco_sim",
+]
+
+[[package]]
+name = "play_mvp"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "orchestrator",
 ]
 
 [[package]]

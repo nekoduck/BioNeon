@@ -141,6 +141,14 @@ pub const VC_PATIENCE_BY_ALARM: [(f64, f64); 3] = [(0.6, -15.0), (0.3, -6.0), (0
 pub const COVENANT_FULFILLED_PATIENCE: f64 = 15.0;
 /// ApexVC 撤资（质询后全额追回，或最后通牒到期自动扣款）：VC 耐心大跌。
 pub const COVENANT_EXIT_PATIENCE: f64 = -30.0;
+/// 撤资之后 VC 耐心最多剩这么多，低于注资线 `VC_MIN_PATIENCE`：刚撕破脸的投资人不会下一回合
+/// 又回来签新的对赌。平稳的回合每回合回 3 点，最快也要到撤资后的第 6 个回合才重新够得上注资线。
+pub const COVENANT_EXIT_PATIENCE_CEILING: f64 = 25.0;
+
+/// 撤资之后的 VC 耐心。
+pub fn vc_patience_after_exit(vc_patience: f64) -> f64 {
+    (vc_patience + COVENANT_EXIT_PATIENCE).min(COVENANT_EXIT_PATIENCE_CEILING)
+}
 
 pub fn vc_patience_by_alarm(vc_alarm: f64) -> f64 {
     VC_PATIENCE_BY_ALARM
