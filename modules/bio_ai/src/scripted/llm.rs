@@ -15,7 +15,7 @@ pub struct ScriptedLlm {
     mutation_draws: AtomicUsize,
 }
 
-impl LlmGenerator for ScriptedLlm {
+impl LlmGenerator<LlmTask> for ScriptedLlm {
     fn generate(&self, request: &LlmRequest) -> Result<String, AiError> {
         match request.task {
             LlmTask::SummarizeIdea => summarize(&request.state),

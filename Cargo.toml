@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "contracts",              # [底座 / Day 0 冻结] 数据契约 + 接口 trait
+    "infra/ai_infra",         # [共享基础设施] Jev / LLM 端口、调用记录、真实 HTTP 客户端
     "modules/eco_sim",        # [阶段一] 行星生态与物理仿真沙盒
     "modules/bio_ai",         # [阶段二] AI 基因工坊与生态涌现引擎
     "modules/earth_ai",       # [阶段三] 地球资本、舆论与博弈剧场
@@ -18,6 +19,7 @@ publish = false # 商业闭源项目：禁止误发布到 crates.io
 
 [workspace.dependencies]
 contracts = { path = "contracts" }
+ai_infra = { path = "infra/ai_infra" }
 eco_sim = { path = "modules/eco_sim" }
 bio_ai = { path = "modules/bio_ai" }
 earth_ai = { path = "modules/earth_ai" }

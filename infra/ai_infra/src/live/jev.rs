@@ -5,7 +5,7 @@
 //! - Score → 取 `probabilities` 里概率最高的那一档（1 起数），比期望值更贴“档位”语义；
 //! - Choice → 选中的选项名。
 //!
-//! 阶段二按方案“各写一份”，这份 HTTP 处理只服务 Jev，不与 LLM 端口共用；阶段三再考虑合并。
+//! 协议逻辑与 LLM 端口各写一份（两家 API 的请求 / 回包结构不一样），只共用 [`super::http`] 的客户端。
 
 use std::time::Duration;
 

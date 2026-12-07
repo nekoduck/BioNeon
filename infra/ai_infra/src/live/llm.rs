@@ -1,21 +1,18 @@
 //! 真实 LLM 端口：HTTP 调用 Claude Messages API，用结构化输出（`output_config.format`）
-//! 保证回包就是符合 `drafts` 约定的 JSON。
+//! 保证回包就是符合任务 JSON Schema 的 JSON。
 //!
-//! 因地制宜选模型：
-//! - 摘要（`summarize_idea`）：Haiku，关掉思考、低 effort —— 只是把中文改写成一句英文，要快；
-//! - 设计补丁（`design_patch`）：Haiku，关掉思考、中 effort —— 兼顾质量与延迟；
-//! - 发明突变（`invent_mutation`）：Sonnet，关掉思考、中 effort —— 更强的创意与一致性，且不在
-//!   基因合成的延迟关键路径上。
+//! 每个任务跑哪档模型、多大 effort、留多少输出预算，由任务自己的 [`LlmTask::profile`] 决定：
+//! - [`ModelTier::Light`] → Haiku，关掉思考（`disabled`）；
+//! - [`ModelTier::Strong`] → Sonnet，关掉思考（Sonnet 用 `between_tools`）。
 //!
-//! 阶段二按方案“各写一份”，这份 HTTP 处理只服务 LLM，不与 Jev 端口共用。
+//! 协议逻辑与 Jev 端口各写一份，只共用 [`super::http`] 的客户端。
 
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
 use super::http;
-use super::schema;
-use crate::ports::{AiError, LlmGenerator, LlmRequest, LlmTask};
+use crate::ports::{AiError, LlmGenerator, LlmRequest, LlmTask, ModelTier};
 
 /// Claude Messages API 端点（官方主机，绝不走 `ANTHROPIC_BASE_URL`，那是 Claude Code 自己的）。
 pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com/v1/messages";
@@ -26,23 +23,14 @@ pub const API_KEY_ENV: &str = "CLAUDE_KEY";
 
 const HAIKU: &str = "claude-haiku-5-5";
 const SONNET: &str = "claude-sonnet-5-5";
-const TIMEOUT: Duration = Duration::from_secs(60);
+const TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_ATTEMPTS: u32 = 3;
 
-/// 照 Claude Messages API 作答的真实 LLM。
+/// 照 Claude Messages API 作答的真实 LLM。对任意模块的任务枚举都适用。
 pub struct LiveLlm {
     client: reqwest::blocking::Client,
     api_key: String,
     base_url: String,
-}
-
-/// 一个任务用哪个模型、关不关思考、多大 effort、留多少输出预算。
-struct TaskProfile {
-    model: &'static str,
-    /// 关掉思考用哪种方式：Haiku 用 `disabled`，Sonnet 用 `between_tools`。
-    thinking_off: &'static str,
-    effort: &'static str,
-    max_tokens: u32,
 }
 
 impl LiveLlm {
@@ -74,50 +62,21 @@ impl LiveLlm {
         self
     }
 
-    fn profile(task: LlmTask) -> TaskProfile {
-        match task {
-            LlmTask::SummarizeIdea => TaskProfile {
-                model: HAIKU,
-                thinking_off: "disabled",
-                effort: "low",
-                max_tokens: 800,
-            },
-            // 中文输出每字折算 token 更多，预算留足，免得长补丁把 JSON 截断成残包。
-            LlmTask::DesignPatch => TaskProfile {
-                model: HAIKU,
-                thinking_off: "disabled",
-                effort: "medium",
-                max_tokens: 4000,
-            },
-            LlmTask::InventMutation => TaskProfile {
-                model: SONNET,
-                thinking_off: "between_tools",
-                effort: "medium",
-                max_tokens: 6000,
-            },
-        }
-    }
-
-    fn build_body(&self, request: &LlmRequest, profile: &TaskProfile) -> Value {
-        // state 作为 JSON 对象拼进系统提示词，和硬编码阶段喂给剧本 LLM 的信息一致。
-        let mut state = Map::new();
-        for (key, value) in request.state.entries() {
-            state.insert(key.clone(), Value::String(value.clone()));
-        }
-        let system = format!(
-            "{}\n\nState (JSON):\n{}",
-            request.instruction,
-            Value::Object(state)
-        );
+    fn build_body<T: LlmTask>(&self, request: &LlmRequest<T>) -> Value {
+        let profile = request.task.profile();
+        let (model, thinking_off) = match profile.tier {
+            ModelTier::Light => (HAIKU, "disabled"),
+            ModelTier::Strong => (SONNET, "between_tools"),
+        };
         json!({
-            "model": profile.model,
+            "model": model,
             "max_tokens": profile.max_tokens,
-            "thinking": { "type": profile.thinking_off },
+            "thinking": { "type": thinking_off },
             "output_config": {
-                "effort": profile.effort,
-                "format": { "type": "json_schema", "schema": schema::for_task(request.task) },
+                "effort": profile.effort.as_str(),
+                "format": { "type": "json_schema", "schema": request.task.output_schema() },
             },
-            "system": system,
+            "system": system_prompt(request),
             "messages": [{ "role": "user", "content": "Produce the JSON now." }],
         })
     }
@@ -164,11 +123,9 @@ impl LiveLlm {
     }
 }
 
-impl LlmGenerator for LiveLlm {
-    fn generate(&self, request: &LlmRequest) -> Result<String, AiError> {
-        let profile = Self::profile(request.task);
-        let body = self.build_body(request, &profile);
-        let json = self.post(&body)?;
+impl<T: LlmTask> LlmGenerator<T> for LiveLlm {
+    fn generate(&self, request: &LlmRequest<T>) -> Result<String, AiError> {
+        let json = self.post(&self.build_body(request))?;
 
         // 安全分类器可能拒答：stop_reason == "refusal"。单独报成 `Refused`，让上层的兜底
         // 生成器据此换模型重试（见 `super::FallbackLlm`）。
@@ -191,6 +148,19 @@ impl LlmGenerator for LiveLlm {
             .ok_or_else(|| AiError::InvalidResponse("LLM 回包里没有文本块".to_owned()))?;
         Ok(text.to_owned())
     }
+}
+
+/// 系统提示词 = 任务指令 + state（JSON 对象）。两家 LLM（主、兜底）看到的是同一份。
+pub(crate) fn system_prompt<T: LlmTask>(request: &LlmRequest<T>) -> String {
+    let mut state = Map::new();
+    for (key, value) in request.state.entries() {
+        state.insert(key.clone(), Value::String(value.clone()));
+    }
+    format!(
+        "{}\n\nState (JSON):\n{}",
+        request.instruction,
+        Value::Object(state)
+    )
 }
 
 /// 指数退避：第 n 次重试前等 n × 500 毫秒。

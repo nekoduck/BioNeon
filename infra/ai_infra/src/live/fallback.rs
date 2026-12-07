@@ -4,22 +4,22 @@
 //! 还会白费一次调用。它对具体是哪家 LLM 无知——主、兜底都只是 `LlmGenerator`，所以这一层逻辑
 //! 很薄，也能套在任意两个生成器上。
 
-use crate::ports::{AiError, LlmGenerator, LlmRequest};
+use crate::ports::{AiError, LlmGenerator, LlmRequest, LlmTask};
 
 /// 主 LLM 拒答时切到兜底 LLM 的组合生成器。
-pub struct FallbackLlm {
-    primary: Box<dyn LlmGenerator>,
-    fallback: Box<dyn LlmGenerator>,
+pub struct FallbackLlm<T: LlmTask> {
+    primary: Box<dyn LlmGenerator<T>>,
+    fallback: Box<dyn LlmGenerator<T>>,
 }
 
-impl FallbackLlm {
-    pub fn new(primary: Box<dyn LlmGenerator>, fallback: Box<dyn LlmGenerator>) -> Self {
+impl<T: LlmTask> FallbackLlm<T> {
+    pub fn new(primary: Box<dyn LlmGenerator<T>>, fallback: Box<dyn LlmGenerator<T>>) -> Self {
         Self { primary, fallback }
     }
 }
 
-impl LlmGenerator for FallbackLlm {
-    fn generate(&self, request: &LlmRequest) -> Result<String, AiError> {
+impl<T: LlmTask> LlmGenerator<T> for FallbackLlm<T> {
+    fn generate(&self, request: &LlmRequest<T>) -> Result<String, AiError> {
         match self.primary.generate(request) {
             Err(error) if error.is_refusal() => self.fallback.generate(request),
             other => other,
