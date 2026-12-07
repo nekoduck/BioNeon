@@ -12,3 +12,4 @@ workspace = true
 [dependencies]
 contracts.workspace = true
 earth_ai.workspace = true
+ai_infra.workspace = true

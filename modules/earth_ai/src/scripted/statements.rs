@@ -3,7 +3,8 @@
 //! 英文摘要以口径的固定短语开头（如 `Triumphant announcement: …`），
 //! 剧本 Jev 靠这个开头认出口径，和阶段二按英文摘要查脑洞表是同一个办法。
 
-use crate::drafts::{PromiseDraft, StatementBriefDraft};
+use crate::drafts::{NO_TARGET, PromiseDraft, StatementBriefDraft};
+use crate::ledger::{PlanetMetric, TARGET_AT_LEAST, TARGET_TIMES};
 
 /// 发言的口径。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -253,51 +254,66 @@ pub fn classify(statement_zh: &str) -> Tone {
 
 // ───────────────────────── 承诺 ─────────────────────────
 
-/// 承诺针对的指标：关键词 →（承诺内容的英文短语，中文说法）。靠前的优先。
-const PROMISE_METRICS: [(&[&str], &str, &str); 7] = [
-    (
-        &["零上"],
-        "raise the surface temperature above 0C",
-        "让气温回到零上",
-    ),
-    (
-        &["气温", "温度", "升温", "回暖", "融冰", "解冻"],
-        "deliver clear planetary warming",
-        "让星球明显升温",
-    ),
-    (
-        &["翻倍", "翻番", "翻一番"],
-        "double the atmospheric oxygen level",
-        "让含氧量翻倍",
-    ),
-    (
-        &["氧", "可呼吸"],
-        "raise the atmospheric oxygen level substantially",
-        "大幅提高含氧量",
-    ),
-    (
-        &["宜居", "移民", "殖民", "住人", "定居", "登陆"],
-        "make the planet habitable for settlers",
-        "让星球适合移民",
-    ),
-    (
-        &["菌群", "生物量", "菌毯", "覆盖"],
-        "establish a thriving engineered biosphere",
-        "建立繁盛的工程菌群",
-    ),
-    (
-        &["甲烷", "毒", "辐射", "土壤"],
-        "bring the planet's hostile readings under control",
-        "控制住恶劣的环境指标",
-    ),
+/// 承诺针对的指标：关键词 → 承诺内容、中文说法和验收目标。靠前的优先。
+struct PromiseMetric {
+    words: &'static [&'static str],
+    claim_en: &'static str,
+    claim_zh: &'static str,
+    /// 验收读数、目标写法、目标数值；说不出具体读数的承诺为 `None`。
+    target: Option<(PlanetMetric, &'static str, f64)>,
+}
+
+const PROMISE_METRICS: [PromiseMetric; 7] = [
+    PromiseMetric {
+        words: &["零上"],
+        claim_en: "raise the surface temperature above 0C",
+        claim_zh: "让气温回到零上",
+        target: Some((PlanetMetric::TempC, TARGET_AT_LEAST, 0.0)),
+    },
+    PromiseMetric {
+        words: &["气温", "温度", "升温", "回暖", "融冰", "解冻"],
+        claim_en: "deliver clear planetary warming",
+        claim_zh: "让星球明显升温",
+        target: None,
+    },
+    PromiseMetric {
+        words: &["翻倍", "翻番", "翻一番"],
+        claim_en: "double the atmospheric oxygen level",
+        claim_zh: "让含氧量翻倍",
+        target: Some((PlanetMetric::O2Pct, TARGET_TIMES, 2.0)),
+    },
+    PromiseMetric {
+        words: &["氧", "可呼吸"],
+        claim_en: "raise the atmospheric oxygen level substantially",
+        claim_zh: "大幅提高含氧量",
+        target: None,
+    },
+    PromiseMetric {
+        words: &["宜居", "移民", "殖民", "住人", "定居", "登陆"],
+        claim_en: "make the planet habitable for settlers",
+        claim_zh: "让星球适合移民",
+        target: Some((PlanetMetric::Habitability, TARGET_AT_LEAST, 80.0)),
+    },
+    PromiseMetric {
+        words: &["菌群", "生物量", "菌毯", "覆盖"],
+        claim_en: "establish a thriving engineered biosphere",
+        claim_zh: "建立繁盛的工程菌群",
+        target: None,
+    },
+    PromiseMetric {
+        words: &["甲烷", "毒", "辐射", "土壤"],
+        claim_en: "bring the planet's hostile readings under control",
+        claim_zh: "控制住恶劣的环境指标",
+        target: None,
+    },
 ];
 
 /// 承诺内容的中文说法；不是剧本里的承诺时给一个泛称。
 pub fn claim_zh(claim_en: &str) -> &'static str {
     PROMISE_METRICS
         .iter()
-        .find(|(_, claim, _)| *claim == claim_en)
-        .map_or("兑现当年的时间表", |(_, _, zh)| zh)
+        .find(|metric| metric.claim_en == claim_en)
+        .map_or("兑现当年的时间表", |metric| metric.claim_zh)
 }
 
 fn numeral(c: char) -> Option<u32> {
@@ -364,10 +380,9 @@ pub fn extract_promises(statement_zh: &str) -> Vec<PromiseDraft> {
         .filter_map(|sentence| {
             let sentence = sentence.trim();
             let (years, position) = deadline(sentence)?;
-            let claim_en = PROMISE_METRICS
+            let metric = PROMISE_METRICS
                 .iter()
-                .find(|(words, _, _)| words.iter().any(|word| sentence.contains(word)))
-                .map(|(_, claim, _)| *claim)?;
+                .find(|metric| metric.words.iter().any(|word| sentence.contains(word)))?;
             let lead_end = sentence[..position]
                 .char_indices()
                 .rev()
@@ -379,10 +394,17 @@ pub fn extract_promises(statement_zh: &str) -> Vec<PromiseDraft> {
                 .iter()
                 .find_map(|word| quote.strip_prefix(word))
                 .unwrap_or(quote);
+            let (target_metric, target_kind, target_value) = match metric.target {
+                Some((target, kind, value)) => (target.key(), kind, value),
+                None => (NO_TARGET, NO_TARGET, 0.0),
+            };
             Some(PromiseDraft {
                 quote_zh: quote.to_owned(),
-                claim_en: claim_en.to_owned(),
+                claim_en: metric.claim_en.to_owned(),
                 due_in_years: Some(years),
+                metric: target_metric.to_owned(),
+                target_kind: target_kind.to_owned(),
+                target_value,
             })
         })
         .collect()

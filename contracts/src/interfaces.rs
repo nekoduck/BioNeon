@@ -54,9 +54,13 @@ pub trait IEarthAIEngine: Send + Sync {
     /// 单次 Jev Fan-Out（公众兴奋 / 画饼指数 / 媒体暴雷 / VC 警报 / 科学家反应）
     /// → Code 按公式结算现金流、热度、预期阈值、信任值
     /// → 按需调 LLM 生成头条 + 科学家反馈 + 危机触发标识。
+    ///
+    /// `planet` 是这一年结算后的行星快照（与 `planet_delta` 同一年）：头条写得出绝对读数，
+    /// 到期的承诺由 Code 拿它核对兑没兑现。这个参数是阶段三人工评审后加的，方案原文没有。
     fn settle_turn_pr_and_finance(
         &self,
         earth: &EarthSnapshot,
+        planet: &PlanetSnapshot,
         planet_delta: &PlanetDelta,
         pr_statement_zh: &str,
         pinned_memories: &[String],

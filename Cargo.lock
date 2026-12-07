@@ -136,6 +136,7 @@ dependencies = [
 name = "earth_ai"
 version = "0.1.0"
 dependencies = [
+ "ai_infra",
  "contracts",
  "serde",
  "serde_json",
@@ -547,6 +548,7 @@ dependencies = [
 name = "play_earth_ai"
 version = "0.1.0"
 dependencies = [
+ "ai_infra",
  "contracts",
  "earth_ai",
 ]

@@ -12,17 +12,17 @@
 
 use contracts::{
     CrisisContext, CrisisKind, EarthJevVerdict, EarthSnapshot, FinanceReport, HearingJevVerdict,
-    HearingRoundResult, IEarthAIEngine, MediaAngle, PlanetDelta, Scientist, SourceModule,
-    TurnEarthOutcome, WorldEvent,
+    HearingRoundResult, IEarthAIEngine, MediaAngle, PlanetDelta, PlanetSnapshot, Scientist,
+    SourceModule, TurnEarthOutcome, WorldEvent,
 };
 
 use crate::drafts::{
     self, DefenseBriefDraft, HearingReplyDraft, StatementBriefDraft, TheatreDraft,
 };
 use crate::facts::TurnFacts;
-use crate::ledger::{self, CapitalCondition, PromiseMemory};
+use crate::ledger::{self, CapitalCondition, PromiseCheck, PromiseMemory, PromiseOutcome};
 use crate::policy;
-use crate::ports::{AiError, JevJudge, LlmGenerator};
+use crate::ports::{AiError, JevJudge, LlmGenerator, LlmTask};
 use crate::prompts::{self, TheatreSections, keys};
 use crate::scripted::{ScriptedJev, ScriptedLlm};
 use crate::settlement::{
@@ -52,12 +52,12 @@ const MEMORY_FALLBACK_WEIGHT: f64 = 0.8;
 /// 地球资本、舆论与博弈剧场引擎。
 pub struct EarthAiEngine {
     jev: Box<dyn JevJudge>,
-    llm: Box<dyn LlmGenerator>,
+    llm: Box<dyn LlmGenerator<LlmTask>>,
 }
 
 impl EarthAiEngine {
     /// 用给定的 Jev 与 LLM 实现装配引擎。
-    pub fn new(jev: Box<dyn JevJudge>, llm: Box<dyn LlmGenerator>) -> Self {
+    pub fn new(jev: Box<dyn JevJudge>, llm: Box<dyn LlmGenerator<LlmTask>>) -> Self {
         Self { jev, llm }
     }
 
@@ -76,15 +76,34 @@ impl EarthAiEngine {
         (engine, log)
     }
 
-    /// 回合第 1 步：LLM 把中文发言整理成英文摘要，并摘出带期限的承诺。
+    /// 接入真实 AI：Jev 读 `JEV_KEY`，LLM 读 `CLAUDE_KEY`（配了 `DPSK_KEY` 时 Claude 拒答由
+    /// DeepSeek 兜底）。缺 key 时返回错误，由调用方决定退回剧本。
+    pub fn live_from_env() -> Result<Self, AiError> {
+        Ok(Self::new(
+            ai_infra::live::jev_from_env::<LlmTask>(None)?,
+            ai_infra::live::llm_from_env::<LlmTask>(None)?,
+        ))
+    }
+
+    /// 同 [`EarthAiEngine::live_from_env`]，并记录每一次 AI 调用。
+    pub fn live_from_env_with_trace() -> Result<(Self, TraceLog), AiError> {
+        let log = TraceLog::new();
+        let engine = Self::new(
+            ai_infra::live::jev_from_env::<LlmTask>(Some(&log))?,
+            ai_infra::live::llm_from_env::<LlmTask>(Some(&log))?,
+        );
+        Ok((engine, log))
+    }
+
+    /// 回合第 1 步：LLM 把中文发言整理成英文摘要，并摘出承诺和验收它的读数。
     fn brief_statement(
         &self,
-        turn: u32,
+        facts: &TurnFacts,
         statement_zh: &str,
     ) -> Result<StatementBriefDraft, AiError> {
         let json = self
             .llm
-            .generate(&prompts::brief_statement(turn, statement_zh))?;
+            .generate(&prompts::brief_statement(facts, statement_zh))?;
         drafts::parse(&json)
     }
 
@@ -149,18 +168,20 @@ impl IEarthAIEngine for EarthAiEngine {
     fn settle_turn_pr_and_finance(
         &self,
         earth: &EarthSnapshot,
+        planet: &PlanetSnapshot,
         planet_delta: &PlanetDelta,
         pr_statement_zh: &str,
         pinned_memories: &[String],
     ) -> TurnEarthOutcome {
-        // 0. Code 先算事实：这一年变了多少、承诺到没到期、对赌进度如何。
-        let facts = TurnFacts::compute(earth, planet_delta, pinned_memories);
+        // 0. Code 先算事实：这一年变了多少、现在是多少、承诺到没到期（到期的对照读数判好）、
+        //    对赌进度如何。
+        let facts = TurnFacts::compute(earth, planet, planet_delta, pinned_memories);
         let statement_zh = pr_statement_zh.trim();
         let held_press_conference = !statement_zh.is_empty();
 
         // 1. LLM：发言 → 英文摘要 + 承诺。没开发布会就没有这一步。
         let brief = if held_press_conference {
-            match self.brief_statement(facts.turn, statement_zh) {
+            match self.brief_statement(&facts, statement_zh) {
                 Ok(brief) => brief,
                 Err(error) => {
                     return fixed_costs_only(
@@ -184,8 +205,15 @@ impl IEarthAIEngine for EarthAiEngine {
             .iter()
             .map(|promise| NewPromise {
                 claim_en: promise.claim_en.trim().trim_end_matches('.').to_owned(),
-                due_in_years: promise.due_in_years,
+                due_in_years: promise.deadline_years(),
                 quote_zh: promise.quote_zh.trim().to_owned(),
+                // 验收标准在入账这一刻由 Code 定死：“翻一番”以今年的读数为基准。
+                check: PromiseCheck::from_target(
+                    &promise.metric,
+                    &promise.target_kind,
+                    promise.target_value,
+                    planet,
+                ),
             })
             .collect();
 
@@ -598,14 +626,32 @@ fn turn_events(
             // 原话不在核心记忆里：只剩账本上的英文条目。
             None => format!("{}（原话已不在核心记忆里）", closed.claim_en),
         };
+        let outcome = closed
+            .closed
+            .map_or(PromiseOutcome::Unchecked, |(_, outcome)| outcome);
+        let (verdict_en, verdict_zh) = match &closed.check {
+            Some(check) => {
+                let reading = check.metric.read(&facts.planet);
+                (
+                    format!(
+                        ": {} (target {}, reading {})",
+                        outcome.name(),
+                        check.render(),
+                        check.metric.value_en(reading)
+                    ),
+                    format!("——{}（{}）", outcome.name_zh(), check.reading_zh(reading)),
+                )
+            }
+            None => (String::new(), format!("——{}", outcome.name_zh())),
+        };
         events.push(earth_event(
             turn,
             PROMISE_DUE_WEIGHT,
             format!(
-                "The pledge made at turn {} to {} came due at turn {turn}.",
+                "The pledge made at turn {} to {} came due at turn {turn}{verdict_en}.",
                 closed.made_turn, closed.claim_en
             ),
-            format!("第 {} 回合的承诺到期：{said}", closed.made_turn),
+            format!("第 {} 回合的承诺到期：{said}{verdict_zh}", closed.made_turn),
         ));
     }
 

@@ -62,14 +62,18 @@ fn chen(reading: &TheatreReading, open_conflict: bool) -> String {
 
     // 旧承诺到期、数据没兑现：先把话说清楚是谁许的愿。
     if let Some(promise) = &reading.due_promise {
-        if scene != Scene::Breakthrough && year.tone != Tone::Honest {
+        if !promise.kept(scene) && year.tone != Tone::Honest {
             let said = match &promise.quote_zh {
                 Some(quote) => format!("‘{quote}’"),
                 None => format!("‘{}’", promise.claim_zh),
             };
+            let telemetry = match promise.reading_zh() {
+                Some(reading) => format!("遥测显示{reading}"),
+                None => format!("遥测上是{dark}"),
+            };
             return format!(
                 "Dr. Chen：“{said}——这句话是您在第 {} 回合对着镜头说的，科学组没有人签过字。\
-                 今天它到期了，遥测上是{dark}。记者来问我的时候，我只会照实回答。”",
+                 今天它到期了，{telemetry}。记者来问我的时候，我只会照实回答。”",
                 promise.made_turn
             );
         }

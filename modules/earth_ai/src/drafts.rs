@@ -14,7 +14,12 @@ use crate::ports::AiError;
 pub const HEADLINE_COUNT: usize = 2;
 
 /// LLM 草稿的语义自检：结构合法之外，内容也得是一份能用的产出。
-pub trait Draft {
+pub trait Draft: Sized {
+    /// 检查之前的整理（如把空字符串的可选段落当作没写）。默认原样返回。
+    fn normalize(self) -> Self {
+        self
+    }
+
     /// 有问题时返回给人看的原因。
     fn check(&self) -> Result<(), String>;
 }
@@ -44,6 +49,9 @@ fn require_zh_prose(field: &str, value: &str) -> Result<(), String> {
     }
 }
 
+/// 承诺不涉及行星读数、或没有可验收目标时的写法。
+pub const NO_TARGET: &str = "none";
+
 /// 发言里的一条承诺。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PromiseDraft {
@@ -51,9 +59,29 @@ pub struct PromiseDraft {
     pub quote_zh: String,
     /// 承诺内容的英文短语，接在 “promised to” 后面。
     pub claim_en: String,
-    /// 几年内兑现；没给期限时省略。
+    /// 几年内兑现；没给期限时为 0 或省略。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub due_in_years: Option<u32>,
+    /// 承诺针对的行星读数（`PlanetSnapshot` 的字段名）；不涉及读数时为 `none`。
+    #[serde(default = "no_target")]
+    pub metric: String,
+    /// 目标写法：`at_least` / `at_most` / `times`（相对立下承诺时的倍数）/ `none`。
+    #[serde(default = "no_target")]
+    pub target_kind: String,
+    /// 目标数值；`target_kind` 为 `none` 时不看。
+    #[serde(default)]
+    pub target_value: f64,
+}
+
+fn no_target() -> String {
+    NO_TARGET.to_owned()
+}
+
+impl PromiseDraft {
+    /// 期限：0 年按“没给期限”算。
+    pub fn deadline_years(&self) -> Option<u32> {
+        self.due_in_years.filter(|years| *years > 0)
+    }
 }
 
 /// 发布会发言的英文摘要，以及其中带期限的承诺。
@@ -88,7 +116,21 @@ pub struct TheatreDraft {
     pub crisis_opening_zh: Option<String>,
 }
 
+impl TheatreDraft {
+    /// 结构化输出里“不用写”的段落是空字符串：一律当作没写。
+    fn normalized(mut self) -> Self {
+        let drop_empty = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
+        self.scientist_feedback_zh = drop_empty(self.scientist_feedback_zh);
+        self.crisis_opening_zh = drop_empty(self.crisis_opening_zh);
+        self
+    }
+}
+
 impl Draft for TheatreDraft {
+    fn normalize(self) -> Self {
+        self.normalized()
+    }
+
     fn check(&self) -> Result<(), String> {
         if self.headlines_zh.len() != HEADLINE_COUNT {
             return Err(format!(
@@ -138,6 +180,7 @@ impl Draft for HearingReplyDraft {
 pub fn parse<T: DeserializeOwned + Draft>(json: &str) -> Result<T, AiError> {
     let draft: T =
         serde_json::from_str(json).map_err(|error| AiError::InvalidResponse(error.to_string()))?;
+    let draft = draft.normalize();
     draft.check().map_err(AiError::InvalidResponse)?;
     Ok(draft)
 }

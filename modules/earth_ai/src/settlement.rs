@@ -9,7 +9,7 @@ use contracts::{
 };
 
 use crate::facts::{CovenantView, PromiseEntry, TurnFacts};
-use crate::ledger::{CapitalCondition, CovenantTerms, PromiseRecord};
+use crate::ledger::{CapitalCondition, CovenantTerms, PromiseCheck, PromiseRecord};
 use crate::policy;
 
 // ───────────────────────── 回合结算 ─────────────────────────
@@ -20,6 +20,8 @@ pub struct NewPromise {
     pub claim_en: String,
     pub due_in_years: Option<u32>,
     pub quote_zh: String,
+    /// 验收标准：Code 按 LLM 摘出的目标、以本年行星快照为基准定死；承诺不涉及读数时为 `None`。
+    pub check: Option<PromiseCheck>,
 }
 
 /// 危机是怎么触发的。
@@ -232,7 +234,7 @@ pub fn settle_turn(
         .map(|entry| match entry {
             PromiseEntry::Tracked(record) if record.is_due(turn) => {
                 let closed = PromiseRecord {
-                    closed_turn: Some(turn),
+                    closed: Some((turn, record.judge(&facts.planet))),
                     ..record.clone()
                 };
                 promises_closed.push(closed.clone());
@@ -251,7 +253,8 @@ pub fn settle_turn(
                     .due_in_years
                     .map(|years| turn + years.clamp(1, MVP_TOTAL_TURNS)),
                 claim_en: promise.claim_en.clone(),
-                closed_turn: None,
+                check: promise.check,
+                closed: None,
             },
             quote_zh: promise.quote_zh.clone(),
         })

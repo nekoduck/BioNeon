@@ -11,5 +11,6 @@ workspace = true
 
 [dependencies]
 contracts.workspace = true
+ai_infra.workspace = true
 serde.workspace = true
 serde_json.workspace = true

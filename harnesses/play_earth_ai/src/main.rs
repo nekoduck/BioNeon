@@ -1,7 +1,11 @@
 //! [Gate 3 验收台] 阶段三独立人工体验测试台：“硅谷画饼与危机公关文字模拟器”。
 //!
 //! 体验台替编排层干三件事：保管地球账本和核心记忆、每 3 回合叫引擎裁剪一次记忆、盯着败北条件。
-//! 星球那一头是假的：每年的进展用滑块手动伪造，引擎拿到的只有当年的变化量（接口就是这么定的）。
+//! 星球那一头是假的：每年的进展用滑块手动伪造，引擎拿到当年的变化量和结算后的行星快照
+//! （快照参数是阶段三人工评审后加进接口的：到期的承诺要拿绝对读数核对）。
+//!
+//! AI 后端可切换：默认硬编码剧本（不发网络请求）；启动参数 `live` 或命令 `ai live` 接真实
+//! Jev（TypeSafe）+ LLM（Claude，配了 `DPSK_KEY` 时拒答由 DeepSeek 兜底）。
 //! 引擎只通过 `dyn IEarthAIEngine` 的三个接口方法驱动；Jev / LLM 的原始问答与耗时从
 //! `earth_ai::trace` 的调用记录里读。
 //!
@@ -248,7 +252,7 @@ struct Game {
     /// 即将结算的回合。
     turn: u32,
     earth: EarthSnapshot,
-    /// 伪造的星球绝对值：只用来显示，以及换算带 `@` 的滑块。引擎看不到它。
+    /// 伪造的星球绝对值：显示、换算带 `@` 的滑块，结算后的快照也交给引擎核对承诺。
     planet: PlanetSnapshot,
     engineered: f64,
     sliders: Sliders,
@@ -371,11 +375,10 @@ impl Game {
         }
     }
 
-    /// 把这一年的滑块记到伪造的星球上。
-    fn apply_sliders(&mut self) {
+    /// 滑块落到星球上之后的行星快照：交给引擎的 `planet`，与 [`Game::delta`] 是同一年。
+    fn planet_after(&self) -> PlanetSnapshot {
         let change = self.effective();
-        self.engineered = self.engineered_after();
-        let planet = &mut self.planet;
+        let mut planet = self.planet.clone();
         planet.turn = self.turn;
         planet.temp_c += change.temp;
         planet.o2_pct += change.o2;
@@ -385,6 +388,13 @@ impl Game {
         planet.toxin_idx += change.toxin;
         planet.radiation_idx += change.rad;
         planet.soil_fertility += change.soil;
+        planet
+    }
+
+    /// 把这一年的滑块记到伪造的星球上。
+    fn apply_sliders(&mut self) {
+        self.planet = self.planet_after();
+        self.engineered = self.engineered_after();
     }
 
     /// 这一年伪造的数据：每一项“变了多少 → 变成多少”。到了上下限的会标出来。
@@ -526,21 +536,82 @@ impl Persona {
     }
 }
 
+/// AI 后端：硬编码剧本，或接真实 Jev / LLM。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Backend {
+    /// 剧本 Jev + 剧本 LLM，不发网络请求。
+    Scripted,
+    /// 真实 Jev（TypeSafe）+ 真实 LLM（Claude），走官方 HTTP 端点。
+    Live,
+}
+
+impl Backend {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Scripted => "硬编码剧本（剧本 Jev + 剧本 LLM），不发网络请求",
+            Self::Live => "真实 AI（Jev = TypeSafe System-1，LLM = Claude），走官方 HTTP 端点",
+        }
+    }
+
+    /// 真实后端下，兜底 LLM 配没配（只看 `DPSK_KEY` 在不在，不验证 key 是否有效）。
+    fn fallback_note(self) -> &'static str {
+        match self {
+            Self::Scripted => "",
+            Self::Live if ai_infra::live::fallback_configured() => {
+                "兜底 LLM：DeepSeek（已配 DPSK_KEY，Claude 拒答时顶上）"
+            }
+            Self::Live => "兜底 LLM：未配置（没有 DPSK_KEY，Claude 拒答即没有产出）",
+        }
+    }
+}
+
+/// 按后端装配引擎：剧本后端恒成功；真实后端读环境变量 key，失败时回退剧本并说明原因。
+fn build_engine(backend: Backend) -> (Backend, EarthAiEngine, TraceLog) {
+    match backend {
+        Backend::Scripted => {
+            let (engine, trace) = EarthAiEngine::scripted_with_trace();
+            (Backend::Scripted, engine, trace)
+        }
+        Backend::Live => match EarthAiEngine::live_from_env_with_trace() {
+            Ok((engine, trace)) => (Backend::Live, engine, trace),
+            Err(error) => {
+                eprintln!("真实 AI 装配失败，回退硬编码剧本：{error}");
+                let (engine, trace) = EarthAiEngine::scripted_with_trace();
+                (Backend::Scripted, engine, trace)
+            }
+        },
+    }
+}
+
 struct Desk {
     engine: Box<dyn IEarthAIEngine>,
     trace: TraceLog,
+    backend: Backend,
     show_calls: bool,
     game: Game,
 }
 
 impl Desk {
-    fn new() -> Self {
-        let (engine, trace) = EarthAiEngine::scripted_with_trace();
+    fn new(backend: Backend) -> Self {
+        let (backend, engine, trace) = build_engine(backend);
         Self {
             engine: Box::new(engine),
             trace,
+            backend,
             show_calls: false,
             game: Game::new(),
+        }
+    }
+
+    /// 切换 AI 后端：账本和星球不动，只换引擎。
+    fn switch_backend(&mut self, backend: Backend) {
+        let (backend, engine, trace) = build_engine(backend);
+        self.engine = Box::new(engine);
+        self.trace = trace;
+        self.backend = backend;
+        println!("AI 后端：{}。", backend.label());
+        if !backend.fallback_note().is_empty() {
+            println!("{}", backend.fallback_note());
         }
     }
 
@@ -566,6 +637,15 @@ impl Desk {
                 println!("已重新开局：第 1 回合，现金 500 M$。");
             }
             "p" => self.run_preset(rest),
+            "ai" => match rest {
+                "live" | "真实" => self.switch_backend(Backend::Live),
+                "scripted" | "剧本" => self.switch_backend(Backend::Scripted),
+                "" => println!(
+                    "当前 AI 后端：{}。切换：ai live（真实）/ ai scripted（剧本）。",
+                    self.backend.label()
+                ),
+                other => println!("未知后端：{other}（可用 live / scripted）"),
+            },
             "v" => {
                 self.show_calls = !self.show_calls;
                 println!("AI 调用明细：{}", if self.show_calls { "开" } else { "关" });
@@ -685,12 +765,13 @@ impl Desk {
         let before = self.game.earth.clone();
         let data_line = self.game.data_line();
         let delta = self.game.delta();
+        let planet = self.game.planet_after();
         let start = self.trace.len();
         let started = Instant::now();
         let pinned = self.game.pinned();
         let outcome =
             self.engine
-                .settle_turn_pr_and_finance(&before, &delta, statement_zh, &pinned);
+                .settle_turn_pr_and_finance(&before, &planet, &delta, statement_zh, &pinned);
         let wall = started.elapsed();
         let calls = self.trace.since(start);
 
@@ -1346,9 +1427,14 @@ impl Desk {
         println!(
             "  每回合固定 1 次 Jev Fan-Out（8 问）；LLM 2 次（整理发言摘要 + 写头条）。记忆裁剪每 3 回合另算 1 次 Jev。"
         );
-        println!(
-            "  这是剧本后端，不发网络请求：数字只说明流水线自己不拖时间，真实延迟要等接入真实 Jev / LLM 再量。"
-        );
+        match self.backend {
+            Backend::Scripted => println!(
+                "  这是剧本后端，不发网络请求：数字只说明流水线自己不拖时间，真实延迟要等接入真实 Jev / LLM 再量。"
+            ),
+            Backend::Live => {
+                println!("  这是真实后端：耗时含真实网络往返（现阶段只看效果，延迟留待之后优化）。")
+            }
+        }
     }
 }
 
@@ -1376,10 +1462,15 @@ fn promise_zh(line: &str, memories: &[String]) -> String {
     let Some(record) = PromiseRecord::parse(line) else {
         return line.to_owned();
     };
-    let deadline = match (record.due_turn, record.closed_turn) {
-        (_, Some(closed)) => format!("第 {closed} 回合已到期结账"),
-        (Some(due), None) => format!("第 {due} 回合到期"),
-        (None, None) => "没有期限".to_owned(),
+    let target = record.check.map_or_else(String::new, |check| {
+        format!("（验收：{}）", check.target_zh())
+    });
+    let deadline = match (record.due_turn, record.closed) {
+        (_, Some((closed, outcome))) => {
+            format!("第 {closed} 回合到期结账：{}{target}", outcome.name_zh())
+        }
+        (Some(due), None) => format!("第 {due} 回合到期{target}"),
+        (None, None) => format!("没有期限{target}"),
     };
     let said = match PromiseMemory::find(memories, &record) {
         Some(memory) => format!("“{}”", memory.quote_zh),
@@ -1996,13 +2087,14 @@ fn print_help() {
         "    p <1-5>           1 画饼反噬曲线  2 双路线分化  3 质询的三种辩护  4 翻旧账  5 十回合延迟"
     );
     println!("  其他");
+    println!("    ai [live|scripted] 查看 / 切换 AI 后端（真实 Jev+LLM / 硬编码剧本），账本不动");
     println!("    v                 开 / 关 AI 调用明细（state、问题、指令、LLM 原始 JSON）");
     println!("    ?                 帮助        q  退出");
     println!(
-        "说明：这是硬编码剧本。发言按关键词归成“画饼 / 老实 / 例行 / 沉默”四种口径，辩护归成九种风格，"
+        "说明：硬编码剧本把发言按关键词归成“画饼 / 老实 / 例行 / 沉默”四种口径，辩护归成九种风格，"
     );
     println!(
-        "      假数据按变化量归成五种年景；分数和台词都是查表，换个说法只要带关键词就能命中。"
+        "      假数据按变化量归成五种年景；分数和台词都是查表。真实后端下任意发言和辩护都由 Jev / LLM 现场判、现场写。"
     );
 }
 
@@ -2028,11 +2120,23 @@ fn print_samples() {
 }
 
 fn main() {
-    let mut desk = Desk::new();
+    // 启动参数：live / 真实 → 真实 AI 后端；默认硬编码剧本。
+    let backend = std::env::args()
+        .skip(1)
+        .find_map(|arg| match arg.as_str() {
+            "live" | "--live" | "真实" => Some(Backend::Live),
+            "scripted" | "--scripted" | "剧本" => Some(Backend::Scripted),
+            _ => None,
+        })
+        .unwrap_or(Backend::Scripted);
+    let mut desk = Desk::new(backend);
     println!(
         "《创世菌株》阶段三体验台 · 硅谷画饼与危机公关文字模拟器（earth_ai：地球资本、舆论与博弈剧场）"
     );
-    println!("AI 后端：硬编码剧本（不发网络请求）。");
+    println!("AI 后端：{}。", desk.backend.label());
+    if !desk.backend.fallback_note().is_empty() {
+        println!("{}", desk.backend.fallback_note());
+    }
     println!(
         "每回合：s / k 伪造这一年的外星数据 → t <发言> 开发布会并结算；触发质询后用 d <辩护> 作答。"
     );

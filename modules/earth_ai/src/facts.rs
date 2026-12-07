@@ -1,11 +1,14 @@
 //! 回合结算前由 Code 先算好的事实（“先算后判”）：这一年星球的变化量、地球账本现状、
 //! 承诺的到期情况、对赌的累计进度。Jev 读这些事实作判断，不负责加减和日期比较。
 //!
-//! 接口只给了当年的变化量（`PlanetDelta`），没有星球的绝对值，所以这里的事实全是“这一年变了多少”。
+//! 接口同时给了这一年结算后的行星快照（`PlanetSnapshot`）和当年的变化量（`PlanetDelta`）：
+//! 事实里既有“变了多少”，也有“现在是多少”；到期的承诺由 Code 拿快照核对兑没兑现。
 
-use contracts::{EarthSnapshot, PlanetDelta};
+use contracts::{EarthSnapshot, PlanetDelta, PlanetSnapshot};
 
-use crate::ledger::{self, CovenantPace, CovenantTerms, PromiseMemory, PromiseRecord};
+use crate::ledger::{
+    self, CovenantPace, CovenantTerms, PlanetMetric, PromiseMemory, PromiseOutcome, PromiseRecord,
+};
 use crate::policy;
 use crate::ports::AiState;
 use crate::prompts::keys;
@@ -46,6 +49,8 @@ pub struct TurnFacts {
     pub engineered_after: f64,
     /// 这一年死绝的菌株。
     pub wiped_out: Vec<String>,
+    /// 这一年结算后的行星快照。
+    pub planet: PlanetSnapshot,
     /// 结算前的地球账本。
     pub earth: EarthSnapshot,
     pub promises: Vec<PromiseEntry>,
@@ -54,7 +59,12 @@ pub struct TurnFacts {
 }
 
 impl TurnFacts {
-    pub fn compute(earth: &EarthSnapshot, delta: &PlanetDelta, pinned_memories: &[String]) -> Self {
+    pub fn compute(
+        earth: &EarthSnapshot,
+        planet: &PlanetSnapshot,
+        delta: &PlanetDelta,
+        pinned_memories: &[String],
+    ) -> Self {
         let covenant = match earth.active_covenant.trim() {
             "" => CovenantView::None,
             line => match CovenantTerms::parse(line) {
@@ -94,6 +104,7 @@ impl TurnFacts {
                 .filter(|strain| strain.before > 0.0 && strain.after <= 0.0)
                 .map(|strain| strain.strain_id.clone())
                 .collect(),
+            planet: planet.clone(),
             earth: earth.clone(),
             promises,
             covenant,
@@ -132,6 +143,14 @@ impl TurnFacts {
             .collect()
     }
 
+    /// 本回合到期的承诺各自的结论（有验收标准的由 Code 对照快照判好）。
+    pub fn due_outcomes(&self) -> Vec<(&PromiseRecord, PromiseOutcome)> {
+        self.due_promises()
+            .into_iter()
+            .map(|record| (record, record.judge(&self.planet)))
+            .collect()
+    }
+
     /// 对赌进度相对工期的快慢；没有对赌或条款读不出时为 `None`。
     pub fn covenant_pace(&self) -> Option<CovenantPace> {
         match &self.covenant {
@@ -142,23 +161,53 @@ impl TurnFacts {
         }
     }
 
-    /// 这一年星球变化的英文简述。
+    /// 这一年星球变化的英文简述：变了多少、变到多少。
     pub fn planet_brief_en(&self) -> String {
+        let planet = &self.planet;
         let mut parts = Vec::new();
-        push_move(&mut parts, "Temp", self.temp_change_c, "C", 1);
-        push_move(&mut parts, "O2", self.o2_change, " points", 2);
-        push_move(&mut parts, "CH4", self.ch4_change, " points", 2);
-        push_move(&mut parts, "toxicity", self.toxin_change, " points", 1);
-        push_move(&mut parts, "radiation", self.radiation_change, " points", 1);
-        push_move(&mut parts, "soil fertility", self.soil_change, " points", 1);
-        push_move(
-            &mut parts,
+        let mut moved = |label: &str, change: f64, unit: &str, metric: PlanetMetric| {
+            push_move(
+                &mut parts,
+                label,
+                change,
+                unit,
+                metric.decimals(),
+                &metric.value_en(metric.read(planet)),
+            );
+        };
+        moved("Temp", self.temp_change_c, "C", PlanetMetric::TempC);
+        moved("O2", self.o2_change, " points", PlanetMetric::O2Pct);
+        moved("CH4", self.ch4_change, " points", PlanetMetric::Ch4Pct);
+        moved(
+            "toxicity",
+            self.toxin_change,
+            " points",
+            PlanetMetric::ToxinIdx,
+        );
+        moved(
+            "radiation",
+            self.radiation_change,
+            " points",
+            PlanetMetric::RadiationIdx,
+        );
+        moved(
+            "soil fertility",
+            self.soil_change,
+            " points",
+            PlanetMetric::SoilFertility,
+        );
+        moved(
             "habitability",
             self.habitability_change,
             " points",
-            1,
+            PlanetMetric::Habitability,
         );
-        push_move(&mut parts, "native biomass", self.native_change, "", 1);
+        moved(
+            "native biomass",
+            self.native_change,
+            "",
+            PlanetMetric::NativeBiomass,
+        );
         if self.engineered_before > 0.0 {
             let pct = self.engineered_change_pct();
             if pct.abs() >= 0.5 {
@@ -186,6 +235,21 @@ impl TurnFacts {
         }
     }
 
+    /// 行星现状的英文简述：每项读数的绝对值。
+    pub fn planet_now_en(&self) -> String {
+        PlanetMetric::ALL
+            .iter()
+            .map(|metric| {
+                format!(
+                    "{} {}",
+                    metric.key(),
+                    metric.value_en(metric.read(&self.planet))
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ")
+    }
+
     /// 地球账本现状的英文简述。
     pub fn ledger_brief_en(&self) -> String {
         format!(
@@ -210,12 +274,12 @@ impl TurnFacts {
         }))
     }
 
-    /// 本回合到期的承诺。
+    /// 本回合到期的承诺，连同 Code 对照读数判好的结论。
     pub fn due_promises_brief_en(&self) -> String {
         join_or_none(
             self.due_promises()
                 .into_iter()
-                .map(|record| format!("made at turn {}: {}", record.made_turn, record.claim_en)),
+                .map(|record| record.due_brief_en(&self.planet)),
         )
     }
 
@@ -276,6 +340,10 @@ impl TurnFacts {
                 number(self.engineered_change_pct(), 0),
             )
             .with(keys::NATIVE_CHANGE, number(self.native_change, 1))
+            .with(keys::PLANET_NOW, self.planet_now_en())
+            .with(keys::TEMP_NOW_C, number(self.planet.temp_c, 1))
+            .with(keys::O2_NOW, number(self.planet.o2_pct, 2))
+            .with(keys::HABITABILITY_NOW, number(self.planet.habitability, 1))
             .with(keys::EARTH_LEDGER, self.ledger_brief_en())
             .with(keys::PUBLIC_HYPE, number(self.earth.public_hype, 0))
             .with(
@@ -292,14 +360,21 @@ impl TurnFacts {
     }
 }
 
-/// 一项指标这一年的升降；变化小到在给定精度下显示为 0 的不写。
-fn push_move(parts: &mut Vec<String>, label: &str, change: f64, unit: &str, decimals: usize) {
+/// 一项指标这一年的升降和现值；变化小到在给定精度下显示为 0 的不写。
+fn push_move(
+    parts: &mut Vec<String>,
+    label: &str,
+    change: f64,
+    unit: &str,
+    decimals: usize,
+    now: &str,
+) {
     let shown = format!("{:.decimals$}", change.abs());
     if shown.chars().all(|c| c == '0' || c == '.') {
         return;
     }
     let verb = if change > 0.0 { "rose" } else { "fell" };
-    parts.push(format!("{label} {verb} {shown}{unit}"));
+    parts.push(format!("{label} {verb} {shown}{unit} to {now}"));
 }
 
 /// 给定小数位的数字；四舍五入后是 0 的不带负号。

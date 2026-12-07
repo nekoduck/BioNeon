@@ -66,13 +66,13 @@ fn beat(reading: &TheatreReading) -> Beat<'_> {
     let scene = year.scene();
     if reading.exposed {
         return match &reading.due_promise {
-            Some(promise) => Beat::Callback(promise),
-            None if year.burned() => Beat::ScamRepeat,
-            None => Beat::ScamBurst,
+            Some(promise) if !promise.kept(scene) => Beat::Callback(promise),
+            _ if year.burned() => Beat::ScamRepeat,
+            _ => Beat::ScamBurst,
         };
     }
     if let Some(promise) = &reading.due_promise {
-        return if scene == Scene::Breakthrough {
+        return if promise.kept(scene) {
             Beat::PromiseKept(promise)
         } else {
             Beat::CallbackSoft(promise)
@@ -144,6 +144,8 @@ pub fn cover(reading: &TheatreReading) -> Coverage {
     let (first, second, comment) = match beat(reading) {
         Beat::Callback(promise) => {
             let years = turn.saturating_sub(promise.made_turn);
+            // 有验收读数就摆读数，没有就摆这一年难看的数据。
+            let dark = promise.reading_zh().unwrap_or_else(|| dark.clone());
             match &promise.quote_zh {
                 Some(quote) => (
                     format!("《冷湖调查》：“{quote}”——{years} 年之约今天到期，遥测显示{dark}"),
@@ -206,6 +208,7 @@ pub fn cover(reading: &TheatreReading) -> Coverage {
         }
         Beat::PromiseKept(promise) => {
             let years = turn.saturating_sub(promise.made_turn);
+            let bright = promise.reading_zh().unwrap_or_else(|| bright.clone());
             (
                 match &promise.quote_zh {
                     Some(quote) => format!(
@@ -221,14 +224,19 @@ pub fn cover(reading: &TheatreReading) -> Coverage {
             )
         }
         Beat::CallbackSoft(promise) => (
-            match &promise.quote_zh {
-                Some(quote) => format!(
-                    "《寰宇科学评论》：“{quote}”之约今天到期，项目组没有回避：承认未能兑现"
-                ),
-                None => format!(
-                    "《寰宇科学评论》：第 {} 回合许下的“{}”今天到期，项目组没有回避：承认未能兑现",
-                    promise.made_turn, promise.claim_zh
-                ),
+            {
+                let reading = promise
+                    .reading_zh()
+                    .map_or_else(String::new, |reading| format!("{reading}；"));
+                match &promise.quote_zh {
+                    Some(quote) => format!(
+                        "《寰宇科学评论》：“{quote}”之约今天到期，{reading}项目组没有回避：承认未能兑现"
+                    ),
+                    None => format!(
+                        "《寰宇科学评论》：第 {} 回合许下的“{}”今天到期，{reading}项目组没有回避：承认未能兑现",
+                        promise.made_turn, promise.claim_zh
+                    ),
+                }
             },
             "《星环财经》：军令状落空，总工当众认账；市场的反应是沉默".to_owned(),
             "热评｜@前审稿人老周：Flag 倒了，人没跑，至少比同行强一点。".to_owned(),

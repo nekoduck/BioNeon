@@ -23,8 +23,17 @@ fn evidence_zh(reading: &TheatreReading, lead: &str) -> String {
     let dark = year.dark_or_flat_zh();
     if let Some(promise) = &reading.due_promise {
         let said = promise.quote_zh.as_deref().unwrap_or(promise.claim_zh);
+        // 有验收读数就摆读数。
+        let telemetry = match promise.reading_zh() {
+            Some(reading) => format!(
+                "{}{reading}",
+                lead.strip_suffix("上是")
+                    .map_or_else(|| lead.to_owned(), |head| format!("{head}显示"),)
+            ),
+            None => format!("{lead}{dark}"),
+        };
         return format!(
-            "第 {} 回合，你对着镜头说‘{said}’；今天到期，{lead}{dark}。",
+            "第 {} 回合，你对着镜头说‘{said}’；今天到期，{telemetry}。",
             promise.made_turn
         );
     }

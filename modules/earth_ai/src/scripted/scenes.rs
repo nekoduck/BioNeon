@@ -6,7 +6,7 @@
 use contracts::{CrisisKind, MediaAngle, Scientist};
 
 use super::statements::{self, Tone};
-use crate::ledger;
+use crate::ledger::{self, DueBrief, PromiseCheck, PromiseOutcome};
 use crate::ports::{AiError, AiState};
 use crate::prompts::{self, keys};
 use crate::settlement::CrisisTrigger;
@@ -138,8 +138,17 @@ pub struct TurnReading {
     pub gov_trust: f64,
     pub tone: Tone,
     pub pace: Pace,
-    /// 有没有承诺在这一年到期。
-    pub promise_due: bool,
+    /// 这一年到期的承诺的结论（几条一起到期时，最难看的那条说了算）；没有到期的为 `None`。
+    pub due_outcome: Option<PromiseOutcome>,
+}
+
+/// `promises_due_now` 里的各条。Code 写的格式读不出来的，当作“无法按读数核对”。
+fn due_entries(state: &AiState) -> Result<Vec<Option<DueBrief>>, AiError> {
+    let due = need_text(state, keys::PROMISES_DUE_NOW)?;
+    if due == keys::NONE {
+        return Ok(Vec::new());
+    }
+    Ok(due.split(" | ").map(DueBrief::parse).collect())
 }
 
 impl TurnReading {
@@ -166,7 +175,18 @@ impl TurnReading {
             tone: Tone::of_summary(need_text(state, keys::PLAYER_PR_STATEMENT)?)
                 .unwrap_or(Tone::Neutral),
             pace,
-            promise_due: need_text(state, keys::PROMISES_DUE_NOW)? != keys::NONE,
+            due_outcome: due_entries(state)?
+                .iter()
+                .map(|entry| {
+                    entry
+                        .as_ref()
+                        .map_or(PromiseOutcome::Unchecked, |due| due.outcome)
+                })
+                .max_by_key(|outcome| match outcome {
+                    PromiseOutcome::Kept => 0,
+                    PromiseOutcome::Unchecked => 1,
+                    PromiseOutcome::Missed => 2,
+                }),
         })
     }
 
@@ -206,10 +226,14 @@ impl TurnReading {
         }
     }
 
-    /// 承诺到期，而这一年的数据撑不起它。接口只给变化量，承诺兑没兑现没法核对，
-    /// 剧本的规矩是：到期之年不是“突破”，就按没兑现处理。
+    /// 承诺到期而没兑现。有验收读数的，Code 已经对照快照判好；说不出具体读数的承诺
+    /// （“让星球明显升温”），剧本的规矩是：到期之年不是“突破”，就按没兑现处理。
     pub fn broken_promise(&self) -> bool {
-        self.promise_due && self.scene() != Scene::Breakthrough
+        match self.due_outcome {
+            None | Some(PromiseOutcome::Kept) => false,
+            Some(PromiseOutcome::Missed) => true,
+            Some(PromiseOutcome::Unchecked) => self.scene() != Scene::Breakthrough,
+        }
     }
 
     pub fn native_crash(&self) -> bool {
@@ -339,6 +363,26 @@ pub struct DuePromise {
     pub claim_zh: &'static str,
     /// 玩家当年的原话：核心记忆里留着才有。
     pub quote_zh: Option<String>,
+    /// Code 对照读数判好的结论。
+    pub outcome: PromiseOutcome,
+    /// 验收标准和到期时的读数；说不出具体读数的承诺为 `None`。
+    pub reading: Option<(PromiseCheck, f64)>,
+}
+
+impl DuePromise {
+    /// 兑现了：读数达标；说不出读数的承诺，到期之年是“突破”也算。
+    pub fn kept(&self, scene: Scene) -> bool {
+        match self.outcome {
+            PromiseOutcome::Kept => true,
+            PromiseOutcome::Missed => false,
+            PromiseOutcome::Unchecked => scene == Scene::Breakthrough,
+        }
+    }
+
+    /// 读数对照承诺的中文半句（“气温只有零下 50 度，承诺的是不低于零度”）；说不出读数时为 `None`。
+    pub fn reading_zh(&self) -> Option<String> {
+        self.reading.map(|(check, value)| check.reading_zh(value))
+    }
 }
 
 /// 政府拨款这一年的去向。
@@ -399,13 +443,6 @@ pub struct TheatreReading {
     pub crisis: Option<CrisisCue>,
 }
 
-/// `promises_due_now` 里的一条：`made at turn 1: raise the surface temperature above 0C`。
-fn parse_due_promise(entry: &str) -> Option<(u32, &str)> {
-    let rest = entry.trim().strip_prefix("made at turn ")?;
-    let (turn, claim) = rest.split_once(": ")?;
-    Some((turn.parse().ok()?, claim))
-}
-
 impl TheatreReading {
     pub fn from_state(state: &AiState) -> Result<Self, AiError> {
         let year = TurnReading::from_state(state)?;
@@ -419,16 +456,19 @@ impl TheatreReading {
             .split(" | ")
             .filter_map(ledger::parse_quote_line)
             .collect();
-        let due_promise = need_text(state, keys::PROMISES_DUE_NOW)?
-            .split(" | ")
-            .find_map(parse_due_promise)
-            .map(|(made_turn, claim_en)| DuePromise {
-                made_turn,
-                claim_zh: statements::claim_zh(claim_en),
+        let due_promise = due_entries(state)?
+            .into_iter()
+            .flatten()
+            .next()
+            .map(|due| DuePromise {
+                made_turn: due.made_turn,
+                claim_zh: statements::claim_zh(&due.claim_en),
                 quote_zh: quotes
                     .iter()
-                    .find(|(turn, _)| *turn == made_turn)
+                    .find(|(turn, _)| *turn == due.made_turn)
                     .map(|(_, quote)| (*quote).to_owned()),
+                outcome: due.outcome,
+                reading: due.reading,
             });
 
         let covenant = match (

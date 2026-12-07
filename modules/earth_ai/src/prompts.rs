@@ -33,6 +33,11 @@ pub mod keys {
     pub const HABITABILITY_CHANGE: &str = "habitability_change";
     pub const ENGINEERED_CHANGE_PCT: &str = "engineered_change_pct";
     pub const NATIVE_CHANGE: &str = "native_change";
+    /// 行星现状：每项读数的绝对值（一行英文）。
+    pub const PLANET_NOW: &str = "planet_now";
+    pub const TEMP_NOW_C: &str = "temp_now_c";
+    pub const O2_NOW: &str = "o2_now";
+    pub const HABITABILITY_NOW: &str = "habitability_now";
     pub const EARTH_LEDGER: &str = "earth_ledger";
     pub const PUBLIC_HYPE: &str = "public_hype";
     pub const HYPE_EXPECTATION: &str = "hype_expectation";
@@ -232,26 +237,38 @@ pub mod field_docs {
     /// 所有剧场任务共用的事实纪律：叙事单向从属于 Code 账本。
     pub const FACT_RULE: &str = "The game has already settled the money and the mood; you only \
         write the words. Every number you mention must appear in the state, and nothing you \
-        write may contradict it. The state only says how much each planetary reading changed \
-        this year, never its absolute level, so do not state absolute levels.";
+        write may contradict it. planet_delta says how much each planetary reading changed this \
+        year and planet_now says where it stands now; a promise's verdict in promises_due_now \
+        (KEPT / MISSED) was checked by the game against the readings and is final.";
 
     pub const STATEMENT_SUMMARY_EN: &str = "One or two concise English sentences that keep \
         every factual claim, every boast and every admission in the statement, and add nothing.";
-    pub const PROMISES: &str = "One entry per concrete, checkable promise about the planet or \
-        the project; an empty list when the statement promises nothing.";
+    pub const PROMISES: &str = "One entry per concrete promise about a future result of the \
+        planet or the project (a pledge, a guarantee, a deadline); an empty list when the \
+        statement promises nothing. Descriptions of this year's results are not promises.";
     pub const PROMISE_QUOTE_ZH: &str = "玩家的原话：承诺所在的那一句，逐字照抄，不改写。";
     pub const PROMISE_CLAIM_EN: &str = "The promised outcome as an English verb phrase that \
         can follow 'promised to', without the deadline.";
     pub const PROMISE_DUE_IN_YEARS: &str = "Whole number of years from now by which it is \
-        promised; omit when the statement gives no deadline.";
+        promised ('next year' = 1, 'within three years' = 3); 0 when the statement gives no \
+        deadline.";
+    pub const PROMISE_METRIC: &str = "The planet_now reading that would show whether the promise \
+        was kept; 'none' when no single reading measures it (vague warming, a thriving \
+        biosphere, project milestones).";
+    pub const PROMISE_TARGET_KIND: &str = "How the promised level is stated: 'at_least' / \
+        'at_most' an absolute level of the metric, 'times' a multiple of the current reading \
+        ('double' = times 2); 'none' when the promise names no level, or metric is 'none'.";
+    pub const PROMISE_TARGET_VALUE: &str = "The level (in the metric's own unit) or the \
+        multiple; 0 when target_kind is 'none'. 'Above zero degrees' is temp_c at_least 0; \
+        'habitable for settlers' is habitability at_least 80.";
 
     pub const HEADLINES_ZH: &str = "用简体中文写，正好两条，各不超过 45 个字：两家立场相反的媒体各一条头条，\
         以媒体名开头（如《星环财经》：……）。按 jev_media_angle 定调。";
     pub const COMMENT_ZH: &str = "用简体中文写，一句话：一条尖锐、带讽刺的读者评论或专栏短评。";
-    pub const SCIENTIST_FEEDBACK_ZH: &str = "用简体中文写：scientist_speaking 指定的那位科学家的反应。\
+    pub const SCIENTIST_FEEDBACK_ZH: &str = "sections_wanted 里没有它时写空字符串。用简体中文写：scientist_speaking 指定的那位科学家的反应。\
         scientist_mode 为 remark 时一两句话；为 open_conflict 时写成内部邮件或辞职威胁，可以带上另一位科学家的回嘴。\
         Dr. Chen 是保守的老院士，只认数据；Dr. Vance 是激进的合成生物学家，只认速度和钱。";
-    pub const CRISIS_OPENING_ZH: &str = "用简体中文写，三四句话：质询方的开场白。crisis_kind 为 \
+    pub const CRISIS_OPENING_ZH: &str = "sections_wanted 里没有它时写空字符串。用简体中文写，三四句话：质询方的开场白。crisis_kind 为 \
         vc_covenant_review 时是 ApexVC 合伙人，为 gov_hearing 时是听证会主席。直接摆出筹码和最要命的事实，\
         以一个必须回答的问题收尾。";
 
@@ -273,9 +290,16 @@ fn field_list(fields: &[(&str, &str)]) -> String {
 }
 
 fn brief_statement_instruction() -> String {
+    let metrics = ledger::PlanetMetric::ALL
+        .iter()
+        .map(|metric| format!("{} ({})", metric.key(), metric.doc_en()))
+        .collect::<Vec<_>>()
+        .join("; ");
     format!(
         "Rewrite the chief engineer's Chinese press statement in English for a judge model, and \
-         extract the dated public promises it makes.\nOutput JSON fields:\n{}\nEach promise has:\n{}",
+         extract the public promises it makes, with the planetary reading and level that would \
+         settle each one. planet_now holds this year's readings. Planetary readings: {metrics}.\n\
+         Output JSON fields:\n{}\nEach promise has:\n{}",
         field_list(&[
             ("summary_en", field_docs::STATEMENT_SUMMARY_EN),
             ("promises", field_docs::PROMISES),
@@ -284,6 +308,9 @@ fn brief_statement_instruction() -> String {
             ("quote_zh", field_docs::PROMISE_QUOTE_ZH),
             ("claim_en", field_docs::PROMISE_CLAIM_EN),
             ("due_in_years", field_docs::PROMISE_DUE_IN_YEARS),
+            ("metric", field_docs::PROMISE_METRIC),
+            ("target_kind", field_docs::PROMISE_TARGET_KIND),
+            ("target_value", field_docs::PROMISE_TARGET_VALUE),
         ]),
     )
 }
@@ -332,13 +359,14 @@ fn hearing_reply_instruction() -> String {
 
 // ───────────────────────── 回合末 ─────────────────────────
 
-/// 第 1 步（LLM）：把中文发言整理成英文摘要，并摘出带期限的承诺。
-pub fn brief_statement(turn: u32, statement_zh: &str) -> LlmRequest {
+/// 第 1 步（LLM）：把中文发言整理成英文摘要，并摘出承诺和验收它的读数。
+pub fn brief_statement(facts: &TurnFacts, statement_zh: &str) -> LlmRequest {
     LlmRequest {
         task: LlmTask::BriefStatement,
         instruction: brief_statement_instruction(),
         state: AiState::new()
-            .with(keys::TURN, turn.to_string())
+            .with(keys::TURN, facts.turn.to_string())
+            .with(keys::PLANET_NOW, facts.planet_now_en())
             .with(keys::PLAYER_STATEMENT_ZH, statement_zh),
     }
 }

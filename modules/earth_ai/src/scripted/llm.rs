@@ -10,7 +10,7 @@ use crate::prompts::keys;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ScriptedLlm;
 
-impl LlmGenerator for ScriptedLlm {
+impl LlmGenerator<LlmTask> for ScriptedLlm {
     fn generate(&self, request: &LlmRequest) -> Result<String, AiError> {
         let state = &request.state;
         match request.task {
