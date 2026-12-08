@@ -6,12 +6,14 @@ use std::sync::Arc;
 use bevy::prelude::Vec3;
 use bevy_egui::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, Id, Layout, Order, Pos2, Rect,
-    RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Response, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetText, pos2,
+    vec2,
 };
 use contracts::{HABITABILITY_WIN_THRESHOLD, PayloadTier, PlanetSnapshot};
 use eco_sim::atmosphere::{
     ICEBALL_TEMP_C, O2_PRODUCTION_CEILING, OZONE_K_O2, RADIATION_UNSHIELDED,
 };
+use eco_sim::ecology::BIOMASS_CAP;
 use eco_sim::engine::SOIL_MAX;
 use eco_sim::planet::{
     O2_BAND_PCT, RADIATION_MAX, SOIL_MIN, TEMP_BAND_C, TOXIN_MAX, habitability_checklist,
@@ -32,14 +34,46 @@ fn column_width(screen: Rect) -> f32 {
     (screen.width() * 0.19).clamp(250.0, 320.0)
 }
 
-pub fn draw(frame: &Frame, session: &mut Session, settings: &Settings, view: &mut PlanetView) {
+/// HUD 这一帧挂不挂悬停说明。有窗口开着（弹窗或设置）时一条也不挂：egui 让已经弹出的说明
+/// 在指针还落在部件上时一直留着，不管部件是不是被窗口盖住了；用快捷键开窗口时指针没动，
+/// 那条说明就一直浮在窗口上面。HUD 的悬停说明都经过这里，不在各处另加判断。
+#[derive(Clone, Copy)]
+struct Tips(bool);
+
+impl Tips {
+    fn text(self, response: Response, text: impl Into<WidgetText>) -> Response {
+        if self.0 {
+            response.on_hover_text(text)
+        } else {
+            response
+        }
+    }
+
+    fn ui(self, response: Response, add_contents: impl FnOnce(&mut Ui)) -> Response {
+        if self.0 {
+            response.on_hover_ui(add_contents)
+        } else {
+            response
+        }
+    }
+}
+
+/// `settings_open`：设置窗口开着（它不算 `session.modal`）。
+pub fn draw(
+    frame: &Frame,
+    session: &mut Session,
+    settings: &Settings,
+    settings_open: bool,
+    view: &mut PlanetView,
+) {
     let screen = frame.ctx.content_rect();
+    let tips = Tips(session.modal == Modal::None && !settings_open);
     session.hovered_colony = None;
     overlay(frame, session);
-    top_left(frame, session);
-    habitability_gauge(frame, session, screen);
-    top_right(frame, session, view);
-    vitals(frame, session, screen);
+    top_left(frame, session, tips);
+    habitability_gauge(frame, session, screen, tips);
+    top_right(frame, session, view, tips);
+    vitals(frame, session, screen, tips);
     // 参谋提示先画，量出它的顶边：它在右下角、比右栏还宽，右栏的菌群列表要停在它上面。
     let advisor_top = if settings.hints {
         let visible = session.modal == Modal::None && session.turnover.is_none();
@@ -48,14 +82,14 @@ pub fn draw(frame: &Frame, session: &mut Session, settings: &Settings, view: &mu
         None
     };
     colonies(frame, session, screen, advisor_top);
-    bottom_bar(frame, session, screen);
+    bottom_bar(frame, session, screen, tips);
     turnover_banner(frame, session, screen);
     toasts(frame, session, screen);
 }
 
 // ───────────────────────── 顶部 ─────────────────────────
 
-fn top_left(frame: &Frame, session: &Session) {
+fn top_left(frame: &Frame, session: &Session, tips: Tips) {
     egui::Area::new(Id::new("hud_top_left"))
         .anchor(Align2::LEFT_TOP, vec2(16.0, 14.0))
         .order(Order::Middle)
@@ -82,7 +116,8 @@ fn top_left(frame: &Frame, session: &Session) {
                             crate::session::Backend::Live => VIOLET,
                             crate::session::Backend::Scripted => CYAN,
                         };
-                        theme::chip(ui, session.backend.label(), color).on_hover_text(
+                        tips.text(
+                            theme::chip(ui, session.backend.label(), color),
                             session
                                 .backend_note
                                 .clone()
@@ -122,7 +157,7 @@ fn top_left(frame: &Frame, session: &Session) {
         });
 }
 
-fn habitability_gauge(frame: &Frame, session: &Session, screen: Rect) {
+fn habitability_gauge(frame: &Frame, session: &Session, screen: Rect, tips: Tips) {
     let width = (screen.width() * 0.34).clamp(360.0, 520.0);
     egui::Area::new(Id::new("hud_habitability"))
         .anchor(Align2::CENTER_TOP, vec2(0.0, 14.0))
@@ -212,7 +247,7 @@ fn habitability_gauge(frame: &Frame, session: &Session, screen: Rect) {
                     AMBER,
                 );
                 ui.add_space(14.0);
-                response.on_hover_ui(|ui| {
+                tips.ui(response, |ui| {
                     let checklist = habitability_checklist(planet);
                     ui.label(
                         RichText::new(format!("宜居指数 = {} 项达标度 × 权重", checklist.len()))
@@ -249,7 +284,7 @@ pub fn habitability_color(value: f64) -> Color32 {
     }
 }
 
-fn top_right(frame: &Frame, session: &mut Session, view: &mut PlanetView) {
+fn top_right(frame: &Frame, session: &mut Session, view: &mut PlanetView, tips: Tips) {
     egui::Area::new(Id::new("hud_top_right"))
         .anchor(Align2::RIGHT_TOP, vec2(-16.0, 14.0))
         .order(Order::Middle)
@@ -268,8 +303,10 @@ fn top_right(frame: &Frame, session: &mut Session, view: &mut PlanetView) {
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("图层").font(bold(12.0)).color(DIM));
                     for (index, layer) in Layer::ALL.into_iter().enumerate() {
-                        let response = tab_button(ui, layer.label(), view.layer == layer, NEON)
-                            .on_hover_text(format!("快捷键 {}", index + 1));
+                        let response = tips.text(
+                            tab_button(ui, layer.label(), view.layer == layer, NEON),
+                            format!("快捷键 {}", index + 1),
+                        );
                         if response.clicked() {
                             view.layer = layer;
                         }
@@ -409,7 +446,11 @@ fn vitals_of(planet: &PlanetSnapshot, previous: Option<&PlanetSnapshot>) -> Vec<
     ]
 }
 
-fn vitals(frame: &Frame, session: &Session, screen: Rect) {
+/// 体征行放不下时收紧到的部件间距（主题里是 6）。行内、行间的空一起缩小，名字和自己的仪表条
+/// 仍比和下一行挨得近。收紧后七行在界面最矮时（ui::MIN_SCREEN）正好不用滚动。
+const VITALS_TIGHT_SPACING: f32 = 3.0;
+
+fn vitals(frame: &Frame, session: &Session, screen: Rect, tips: Tips) {
     let width = column_width(screen);
     let campaign = &session.campaign;
     let planet = campaign.planet();
@@ -418,7 +459,12 @@ fn vitals(frame: &Frame, session: &Session, screen: Rect) {
         .len()
         .checked_sub(2)
         .and_then(|index| history.get(index));
-    egui::Area::new(Id::new("hud_vitals"))
+    let id = Id::new("hud_vitals");
+    // 照常排时各行有多高。只在照常排的那些帧量、记下来：收紧后量出来的高度不拿来比，
+    // 不然一收紧就显得放得下，下一帧又放开，两种排法一帧一换。
+    let natural_id = id.with("natural_height");
+    let natural = frame.ctx.data(|data| data.get_temp::<f32>(natural_id));
+    egui::Area::new(id)
         .anchor(Align2::LEFT_TOP, vec2(16.0, 112.0))
         .order(Order::Middle)
         .movable(false)
@@ -426,67 +472,99 @@ fn vitals(frame: &Frame, session: &Session, screen: Rect) {
             hud_frame().show(ui, |ui| {
                 ui.set_width(width);
                 theme::section(ui, "星球体征 · VITALS");
-                for vital in vitals_of(planet, previous) {
-                    let row = ui.vertical(|ui| {
-                        ui.horizontal(|ui| {
-                            let name_color = match vital.met {
-                                Some(true) => NEON,
-                                Some(false) => INK,
-                                None => DIM,
-                            };
-                            ui.label(RichText::new(vital.name).font(bold(13.5)).color(name_color));
-                            if vital.met == Some(true) {
-                                ui.label(RichText::new("达标").font(body(11.0)).color(NEON));
-                            }
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                ui.label(
-                                    RichText::new(format!("{:.1}{}", vital.value, vital.unit))
-                                        .font(display(16.0))
-                                        .color(INK),
-                                );
-                                if let Some(delta) = vital.delta {
-                                    ui.label(trend(delta, vital.good_if_up, 1));
-                                }
-                            });
-                        });
-                        let (low, high) = vital.range;
-                        let norm = |value: f64| ((value - low) / (high - low)) as f32;
-                        let color = match vital.met {
-                            Some(true) => NEON,
-                            Some(false) => AMBER,
-                            None => {
-                                if vital.name == "甲烷" {
-                                    RUST
-                                } else {
-                                    VIOLET
-                                }
-                            }
-                        };
-                        meter(
-                            ui,
-                            width,
-                            norm(vital.value),
-                            vital.band.map(|(a, b)| (norm(a), norm(b))),
-                            color,
-                        );
-                        ui.add_space(3.0);
-                    });
-                    row.response.on_hover_ui(|ui| {
-                        ui.set_max_width(300.0);
-                        ui.label(RichText::new(vital.name).font(bold(14.0)));
-                        if let (Some((low, high)), Some((score, weight))) =
-                            (vital.band, vital.score)
-                        {
-                            ui.label(
-                                RichText::new(format!(
-                                    "达标区间 {low:.0}~{high:.0}{} · 得分 {score:.1}/{weight:.0}",
-                                    vital.unit
-                                ))
-                                .color(NEON),
-                            );
+                // 这一栏停在底栏上面，不压到它下面去。界面最矮时（ui::MIN_SCREEN）照常排放不下七行，
+                // 先收紧行距；再矮、或者以后行多了，就像右栏一样滚动。
+                let room = (bottom_bar_top(screen)
+                    - BOTTOM_BAR_GAP
+                    - ui.cursor().top()
+                    - hud_frame().total_margin().bottom)
+                    .max(0.0);
+                let tight = natural.is_some_and(|height| height > room);
+                // Area 只给内容上一帧的大小：设下限，滚动区才长得开（再按内容收缩），和右栏一样。
+                let output = ScrollArea::vertical()
+                    .max_height(room)
+                    .min_scrolled_height(room)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        if tight {
+                            ui.spacing_mut().item_spacing.y = VITALS_TIGHT_SPACING;
                         }
-                        ui.label(vital.help);
+                        for vital in vitals_of(planet, previous) {
+                            let row = ui.vertical(|ui| {
+                                ui.horizontal(|ui| {
+                                    let name_color = match vital.met {
+                                        Some(true) => NEON,
+                                        Some(false) => INK,
+                                        None => DIM,
+                                    };
+                                    ui.label(
+                                        RichText::new(vital.name)
+                                            .font(bold(13.5))
+                                            .color(name_color),
+                                    );
+                                    if vital.met == Some(true) {
+                                        ui.label(
+                                            RichText::new("达标").font(body(11.0)).color(NEON),
+                                        );
+                                    }
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        ui.label(
+                                            RichText::new(format!(
+                                                "{:.1}{}",
+                                                vital.value, vital.unit
+                                            ))
+                                            .font(display(16.0))
+                                            .color(INK),
+                                        );
+                                        if let Some(delta) = vital.delta {
+                                            ui.label(trend(delta, vital.good_if_up, 1));
+                                        }
+                                    });
+                                });
+                                let (low, high) = vital.range;
+                                let norm = |value: f64| ((value - low) / (high - low)) as f32;
+                                let color = match vital.met {
+                                    Some(true) => NEON,
+                                    Some(false) => AMBER,
+                                    None => {
+                                        if vital.name == "甲烷" {
+                                            RUST
+                                        } else {
+                                            VIOLET
+                                        }
+                                    }
+                                };
+                                meter(
+                                    ui,
+                                    width,
+                                    norm(vital.value),
+                                    vital.band.map(|(a, b)| (norm(a), norm(b))),
+                                    color,
+                                );
+                                ui.add_space(3.0);
+                            });
+                            tips.ui(row.response, |ui| {
+                                ui.set_max_width(300.0);
+                                ui.label(RichText::new(vital.name).font(bold(14.0)));
+                                if let (Some((low, high)), Some((score, weight))) =
+                                    (vital.band, vital.score)
+                                {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "达标区间 {low:.0}~{high:.0}{} · 得分 {score:.1}/{weight:.0}",
+                                            vital.unit
+                                        ))
+                                        .color(NEON),
+                                    );
+                                }
+                                ui.label(vital.help);
+                            });
+                        }
                     });
+                if !tight {
+                    frame
+                        .ctx
+                        .data_mut(|data| data.insert_temp(natural_id, output.content_size.y));
                 }
             });
         });
@@ -496,13 +574,12 @@ fn vitals(frame: &Frame, session: &Session, screen: Rect) {
 
 /// 右栏菌群和它下面的参谋提示之间的空隙。
 const ADVISOR_GAP: f32 = 12.0;
-/// 给参谋提示让位时，菌群滚动区至少留这么高（大约一张卡片）；窗口再矮就只好叠着。
+/// 给参谋提示或底栏让位时，菌群滚动区至少留这么高（大约一张卡片）；窗口再矮就只好叠着。
 const COLONY_SCROLL_MIN: f32 = 100.0;
 
 /// `advisor_top`：参谋提示的顶边（弹窗、过场期间暂时收起时也有），没有提示时为 `None`。
 fn colonies(frame: &Frame, session: &mut Session, screen: Rect, advisor_top: Option<f32>) {
     let width = column_width(screen);
-    let max_height = (screen.height() - 112.0 - 110.0).max(200.0);
     let now = frame.now;
     egui::Area::new(Id::new("hud_colonies"))
         .anchor(Align2::RIGHT_TOP, vec2(-16.0, 112.0))
@@ -523,16 +600,13 @@ fn colonies(frame: &Frame, session: &mut Session, screen: Rect, advisor_top: Opt
                 });
                 // 参谋提示出现时，列表停在它上面：提示比这一栏宽，关掉弹窗后又总浮在上层，
                 // 不让开的话，滚到底的最后几张卡片和在途火箭、待生效补丁、判定进度都被它盖住。
-                let max_height = match advisor_top {
-                    Some(top) => {
-                        let room = top
-                            - ADVISOR_GAP
-                            - ui.cursor().top()
-                            - hud_frame().total_margin().bottom;
-                        max_height.min(room.max(COLONY_SCROLL_MIN))
-                    }
-                    None => max_height,
+                // 没有提示时停在底栏上面，和左栏一样，列表再长也不压到底栏下面。
+                let floor = match advisor_top {
+                    Some(top) => top - ADVISOR_GAP,
+                    None => bottom_bar_top(screen) - BOTTOM_BAR_GAP,
                 };
+                let room = floor - ui.cursor().top() - hud_frame().total_margin().bottom;
+                let max_height = room.max(COLONY_SCROLL_MIN);
                 // Area 只给内容上一帧的大小：设下限，内容变多时滚动区才长得开（再按内容收缩）。
                 ScrollArea::vertical()
                     .max_height(max_height)
@@ -600,7 +674,9 @@ fn colony_list(ui: &mut Ui, session: &mut Session, width: f32) {
                 if history.len() >= 2 {
                     sparkline(ui, rect, &history, color);
                 } else {
-                    let frac = (colony.spec.biomass / 100.0).clamp(0.0, 1.0) as f32;
+                    // 各张卡片都按生态位上限这一把尺子画，不按病毒自己随宿主变的上限（详情里写着）：
+                    // 列表按菌量排序，同一把尺子画出来的条才和数字一样从长到短。
+                    let frac = (colony.spec.biomass / BIOMASS_CAP).clamp(0.0, 1.0) as f32;
                     let bar = Rect::from_min_size(
                         pos2(rect.left(), rect.center().y - 2.0),
                         vec2(rect.width() * frac, 4.0),
@@ -722,6 +798,18 @@ fn jobs_status(ui: &mut Ui, session: &Session, now: f64) {
 
 // ───────────────────────── 底栏 ─────────────────────────
 
+/// 底栏连底板的边距和描边一共多高，和它离屏幕底边的距离。要停在底栏上面的（两侧的栏、参谋提示）
+/// 都按 [`bottom_bar_top`] 算，不另写一遍。
+const BOTTOM_BAR_HEIGHT: f32 = 60.0;
+const BOTTOM_BAR_MARGIN: f32 = 12.0;
+/// 两侧的栏、参谋提示和底栏之间至少空出的距离，和右栏让参谋提示的空一样宽。
+const BOTTOM_BAR_GAP: f32 = ADVISOR_GAP;
+
+/// 底栏顶边的 y。
+fn bottom_bar_top(screen: Rect) -> f32 {
+    screen.bottom() - BOTTOM_BAR_MARGIN - BOTTOM_BAR_HEIGHT
+}
+
 /// 底栏按钮的尺寸。新闻条的宽度按它们排完剩下的地方算，改尺寸只改这里。
 const WORKSHOP_BUTTON: Vec2 = vec2(132.0, 36.0);
 const LAUNCH_BUTTON: Vec2 = vec2(118.0, 36.0);
@@ -736,18 +824,19 @@ const AUTO_OFF: &str = "自动 ▶▶";
 /// 新闻条窄过这个宽度就只露得出几个字，不如不画，把地方让给按钮。
 const TICKER_MIN_WIDTH: f32 = 160.0;
 
-fn bottom_bar(frame: &Frame, session: &mut Session, screen: Rect) {
-    let height = 58.0;
+fn bottom_bar(frame: &Frame, session: &mut Session, screen: Rect, tips: Tips) {
     let now = frame.now;
     egui::Area::new(Id::new("hud_bottom"))
-        .fixed_pos(pos2(screen.left() + 16.0, screen.bottom() - height - 14.0))
+        .fixed_pos(pos2(screen.left() + 16.0, bottom_bar_top(screen)))
         .order(Order::Middle)
         .movable(false)
         .show(frame.ctx, |ui| {
             let width = screen.width() - 32.0;
+            // 底板的边距和描边排在内容外面：扣掉它们，整条才正好这么宽、这么高，左右离屏幕边一样远。
+            let margin = hud_frame().total_margin().sum();
             hud_frame().show(ui, |ui| {
-                ui.set_width(width - 24.0);
-                ui.set_height(height - 20.0);
+                ui.set_width(width - margin.x);
+                ui.set_height(BOTTOM_BAR_HEIGHT - margin.y);
                 ui.horizontal_centered(|ui| {
                     // 新闻条只用按钮排完剩下的宽度，窄了就不画。右边那组从右往左排、不看左边还剩多少：
                     // 窄窗口或界面放大时它会压到发射台上，后画的自动开关抢走点击，一点就开始连续推进。
@@ -759,11 +848,14 @@ fn bottom_bar(frame: &Frame, session: &mut Session, screen: Rect) {
                     let left = WORKSHOP_BUTTON.x + spacing + LAUNCH_BUTTON.x + spacing;
                     let right = END_TURN_BUTTON.x + spacing + AUTO_GAP + auto_width;
                     // 新闻条全让出来按钮也排不下时（窄窗口配上大号界面），自动开关就不画，见 end_turn。
+                    // 界面不会窄过 ui::MIN_SCREEN（见 ui::fit_zoom），那么宽时按钮排完还宽裕得很，
+                    // 这里实际不会为假：推进一年越过左边界、压到发射台上抢点击的窄度碰不到，
+                    // 所以不给按钮另排第二行，这个判断只是兜底。
                     let controls_fit = ui.available_width() >= left + right;
                     let room = ui.available_width() - left - right - (spacing + TICKER_GAP);
                     let ticker_width = (width * 0.42).max(260.0).min(room);
                     if ticker_width >= TICKER_MIN_WIDTH {
-                        news_ticker(ui, session, ticker_width, now);
+                        news_ticker(ui, session, ticker_width, now, tips);
                         ui.add_space(TICKER_GAP);
                     }
                     let over = session.campaign.is_over();
@@ -780,21 +872,24 @@ fn bottom_bar(frame: &Frame, session: &mut Session, screen: Rect) {
                     if !can_launch {
                         // 结局之后基因工坊也关门了，不能再叫玩家去登记设计；除此之外设计库空着先说这个。
                         // 其余的原因和发射台、设计库卡片上的是同一句。
-                        launch.on_hover_text(if empty && !over {
-                            "设计库是空的：先去基因工坊登记一份设计。"
-                        } else {
-                            blocked.unwrap_or_default()
-                        });
+                        tips.text(
+                            launch,
+                            if empty && !over {
+                                "设计库是空的：先去基因工坊登记一份设计。"
+                            } else {
+                                blocked.unwrap_or_default()
+                            },
+                        );
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        end_turn(ui, session, now, controls_fit);
+                        end_turn(ui, session, now, controls_fit, tips);
                     });
                 });
             });
         });
 }
 
-fn news_ticker(ui: &mut Ui, session: &mut Session, width: f32, now: f64) {
+fn news_ticker(ui: &mut Ui, session: &mut Session, width: f32, now: f64, tips: Tips) {
     let (rect, response) = ui.allocate_exact_size(vec2(width, 30.0), Sense::click());
     let painter = ui.painter_at(rect);
     painter.rect_filled(
@@ -844,13 +939,14 @@ fn news_ticker(ui: &mut Ui, session: &mut Session, width: f32, now: f64) {
     if response.clicked() {
         session.modal = Modal::Archive;
     }
-    response
-        .on_hover_cursor(CursorIcon::PointingHand)
-        .on_hover_text("点开星球档案，查看完整事件日志");
+    tips.text(
+        response.on_hover_cursor(CursorIcon::PointingHand),
+        "点开星球档案，查看完整事件日志",
+    );
 }
 
 /// `controls_fit`：底栏排得下全部按钮。
-fn end_turn(ui: &mut Ui, session: &mut Session, now: f64, controls_fit: bool) {
+fn end_turn(ui: &mut Ui, session: &mut Session, now: f64, controls_fit: bool, tips: Tips) {
     if session.campaign.is_over() {
         if neon_button(ui, "查看结局", VIOLET, true, END_TURN_BUTTON).clicked() {
             session.modal = Modal::Ending;
@@ -873,7 +969,7 @@ fn end_turn(ui: &mut Ui, session: &mut Session, now: f64, controls_fit: bool) {
     if response.clicked() {
         try_advance(session, now);
     }
-    response.on_hover_text(reason.unwrap_or("结算这一年（空格）"));
+    tips.text(response, reason.unwrap_or("结算这一年（空格）"));
     // 排不下时这一组照样从右往左排、越过左边界：自动开关会压在发射台上、抢走那里的点击，
     // 一点就开始连续推进，所以不画它。已经开着时照画，玩家随时关得掉。
     if !controls_fit && !session.auto_advance {
@@ -885,8 +981,11 @@ fn end_turn(ui: &mut Ui, session: &mut Session, now: f64, controls_fit: bool) {
     } else {
         AUTO_OFF
     };
-    if tab_button(ui, auto_label, session.auto_advance, AMBER)
-        .on_hover_text("连续推进，直到出现突变、灭绝或结局才停下")
+    if tips
+        .text(
+            tab_button(ui, auto_label, session.auto_advance, AMBER),
+            "连续推进，直到出现突变、灭绝或结局才停下",
+        )
         .clicked()
     {
         session.auto_advance = !session.auto_advance;
@@ -895,8 +994,10 @@ fn end_turn(ui: &mut Ui, session: &mut Session, now: f64, controls_fit: bool) {
 
 // ───────────────────────── 参谋提示 ─────────────────────────
 
-/// 参谋提示的底边离屏幕底边的距离（让出底栏）。
-const ADVISOR_LIFT: f32 = 88.0;
+/// 参谋提示底边的 y：和两侧的栏一样停在底栏上面，空出 [`BOTTOM_BAR_GAP`]。
+fn advisor_bottom(screen: Rect) -> f32 {
+    bottom_bar_top(screen) - BOTTOM_BAR_GAP
+}
 
 /// 画参谋提示，返回它的顶边；没有提示可给时什么也不画，返回 `None`。
 /// `visible` 为假（弹窗、过场期间）时提示只是暂时收起：不画，顶边按它上次画出来的高度算。
@@ -909,11 +1010,15 @@ fn advisor(frame: &Frame, session: &Session, screen: Rect, visible: bool) -> Opt
         return frame
             .ctx
             .memory(|memory| memory.area_rect(id))
-            .map(|rect| screen.bottom() - ADVISOR_LIFT - rect.height());
+            .map(|rect| advisor_bottom(screen) - rect.height());
     }
     let width = (screen.width() * 0.3).clamp(300.0, 440.0);
     let shown = egui::Area::new(id)
-        .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -ADVISOR_LIFT))
+        // 锚点的偏移从屏幕底边量起（egui 按 content_rect 摆锚定的 Area，就是这里的 `screen`）。
+        .anchor(
+            Align2::RIGHT_BOTTOM,
+            vec2(-16.0, advisor_bottom(screen) - screen.bottom()),
+        )
         .order(Order::Middle)
         .movable(false)
         .interactable(false)
@@ -933,7 +1038,7 @@ fn advisor(frame: &Frame, session: &Session, screen: Rect, visible: bool) -> Opt
         });
     // 用这一帧的高度从锚点往上量，不直接取返回的位置：提示换了行数、或第一次出现时，
     // egui 这一帧还按上一帧的尺寸摆它。
-    Some(screen.bottom() - ADVISOR_LIFT - shown.response.rect.height())
+    Some(advisor_bottom(screen) - shown.response.rect.height())
 }
 
 // ───────────────────────── 通知 ─────────────────────────

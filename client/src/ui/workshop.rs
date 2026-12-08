@@ -3,9 +3,13 @@
 //! 预设基因用蜂窝格子呈现（借鉴《瘟疫公司》的进化树，但这里没有点数，
 //! 约束是每株菌 10 点的 ATP 预算），魔改结果展示 Jev 裁判的五项评分与补丁细节。
 
+use std::f32::consts::FRAC_PI_6;
+use std::sync::Arc;
+
 use bevy_egui::egui::{
-    self, Align, Align2, Color32, CornerRadius, CursorIcon, Id, Layout, Rect, RichText, ScrollArea,
-    Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2,
+    self, Align, Align2, Color32, CornerRadius, CursorIcon, Galley, Id, Layout, Margin, Painter,
+    Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
+    Vec2, pos2, vec2,
 };
 use contracts::{GeneJevVerdict, StrainCategory, StrainSpec, SynthesisOutcome};
 use eco_sim::ecology::ATP_BUDGET;
@@ -32,6 +36,28 @@ const IDEA_EXAMPLES: [&str; 5] = [
     "让菌群分泌胞外多糖形成生物膜，抱团抵御紫外线和酸性毒物",
     "加入群体感应开关：数量少时低调潜伏，密度够了再集体爆发",
     "给我一株无敌、没有任何代价的超级菌",
+];
+
+/// 六边形里基因名的字号：一行放得下就用它。
+const GENE_NAME_SIZE: f32 = 13.0;
+/// 拆成两行还放不下时逐级缩小字号，最小到这个：再小，界面缩到最小时就看不清了。
+const GENE_NAME_MIN_SIZE: f32 = 10.5;
+/// 每一级缩小多少。
+const GENE_NAME_SIZE_STEP: f32 = 0.5;
+/// 名字的笔画离六边形边框至少多远（垂直于边量）：选中时边框 2 点粗，再留一点空。
+const GENE_NAME_INSET: f32 = 4.0;
+/// 名字的笔画和下面 ATP 那一行的笔画之间至少空多少。
+const GENE_NAME_GAP: f32 = 3.0;
+/// 基因名拆成两行时从哪儿断：按词断，不把“风化”“宿主”“共生”“重金属”拆到两行。键是 eco_sim 里的
+/// `name_zh`，值是第一行的字数；六边形上窄下宽，第一行宁短勿长。只列六个字以上、不带“·”的名字，
+/// 短的一行放得下。名字改了或者新加了基因，查不到就按 [`split_gene_name`] 里的老办法断。
+const GENE_NAME_BREAKS: &[(&str, usize)] = &[
+    ("蓝藻光合产氧", 2),
+    ("菌丝风化造土", 2),
+    ("毒素与重金属降解", 3),
+    ("嗜辐射黑色素", 3),
+    ("菌根共生网络", 2),
+    ("本土宿主裂解", 2),
 ];
 
 pub fn draw(frame: &Frame, session: &mut Session) {
@@ -78,13 +104,32 @@ pub fn draw(frame: &Frame, session: &mut Session) {
             }
             ui.separator();
             let tab = session.workshop.tab;
+            // 整页的滚动条挪到弹窗右边的边距里。它本来贴着正文的右沿，和设计库、合成记录自己的
+            // 滚动条叠在同一条上；egui 把点按和拖动交给后登记的那条，也就是整页的，里面的列表就只能
+            // 用滚轮滚了。滚动区往右多伸出一条滚动条的宽（连同它和正文之间的空），正文右边让出同样
+            // 宽：正文的排版一点不变，让出的那条落在弹窗 20 点的边距里，弹窗也只按正文的宽度撑开。
+            let scroll = ui.spacing().scroll;
+            let gutter =
+                (scroll.bar_inner_margin + scroll.bar_width + scroll.bar_outer_margin).ceil();
+            let body = ui.available_rect_before_wrap();
+            let mut wide = ui.new_child(
+                UiBuilder::new()
+                    .id_salt("workshop_body")
+                    .max_rect(body.with_max_x(body.max.x + gutter)),
+            );
             ScrollArea::vertical()
                 .id_salt(("workshop_body", tab))
                 .auto_shrink([false, false])
-                .show(ui, |ui| match tab {
+                .content_margin(Margin {
+                    right: gutter as i8,
+                    ..Margin::ZERO
+                })
+                .show(&mut wide, |ui| match tab {
                     WorkshopTab::Designer => designer(ui, session),
                     WorkshopTab::Synthesis => synthesis(ui, frame, session),
                 });
+            let used = wide.min_rect();
+            ui.advance_cursor_after_rect(used.with_max_x(used.max.x - gutter));
         });
     if close || response.backdrop_response.clicked() {
         session.modal = Modal::None;
@@ -94,22 +139,30 @@ pub fn draw(frame: &Frame, session: &mut Session) {
 
 // ───────────────────────── 设计菌株 ─────────────────────────
 
+/// 预设基因一栏至少这么宽：两行错开的三格六边形取最小半径 46（见 [`gene_grid`]），连选中时的光圈约 300 宽。
+/// 工坊正文最窄（900，见 [`draw`]）时三栏也正好排满。
+const GENE_COLUMN_MIN: f32 = 300.0;
+
 fn designer(ui: &mut Ui, session: &mut Session) {
     let total = ui.available_width();
     let left = 230.0;
     let right = 330.0;
-    let middle = (total - left - right - 40.0).max(360.0);
+    // 栏与栏之间空出 `space`，egui 还在每栏后面跟一个部件间距。三栏加起来正好是 total：宽了弹窗就跟着
+    // 撑宽，界面最窄时（ui::MIN_SCREEN）描边冒出屏幕，两个页签又不一样宽，切换时整个弹窗左右跳。
+    let space = 12.0;
+    let gap = space + ui.spacing().item_spacing.x;
+    let middle = (total - left - right - 2.0 * gap).max(GENE_COLUMN_MIN);
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_width(left);
             chassis_picker(ui, session);
         });
-        ui.add_space(12.0);
+        ui.add_space(space);
         ui.vertical(|ui| {
             ui.set_width(middle);
             gene_grid(ui, session, middle);
         });
-        ui.add_space(12.0);
+        ui.add_space(space);
         ui.vertical(|ui| {
             ui.set_width(right);
             preview(ui, session);
@@ -249,25 +302,12 @@ fn gene_grid(ui: &mut Ui, session: &mut Session, width: f32) {
             fill,
             outline,
         ));
-        let name_galley = painter.layout(
-            node.name_zh.to_owned(),
-            bold(13.0),
-            Color32::WHITE,
-            radius * 1.45,
-        );
-        painter.galley(
-            pos2(
-                center.x - name_galley.size().x / 2.0,
-                center.y - radius * 0.42,
-            ),
-            name_galley,
-            Color32::WHITE,
-        );
-        painter.text(
-            center + vec2(0.0, radius * 0.42),
-            Align2::CENTER_CENTER,
+        gene_label(
+            painter,
+            center,
+            radius,
+            node.name_zh,
             format!("ATP {:.1}", node.atp_cost),
-            display(12.0),
             if selected { color } else { DIM },
         );
         if response.hovered() {
@@ -383,6 +423,105 @@ fn gene_grid(ui: &mut Ui, session: &mut Session, width: f32) {
     gene_card(ui, session, hovered.or(focus), color);
 }
 
+/// 六边形里的基因名和下面的 ATP 一行（ATP 那行照旧以中心下方 0.42 个半径处为中线）。
+///
+/// 名字一行放不下就拆成两行（见 [`split_gene_name`]），两行还放不下再逐级缩小字号。量的是排好的
+/// 字形（galley 的 `mesh_bounds`，就是笔画实际画到的地方），不数字数：尖顶六边形越往上越窄，
+/// 名字从四个字到十几个字都有，半径又随窗口在 46～60 之间变。名字一块的顶照旧在中心上方
+/// 0.42 个半径处，各格的名字齐平；两行的笔画要压到 ATP 那行时，整块往上挪。
+fn gene_label(
+    painter: &Painter,
+    center: Pos2,
+    radius: f32,
+    name: &str,
+    atp: String,
+    atp_color: Color32,
+) {
+    let atp = painter.layout_no_wrap(atp, display(12.0), atp_color);
+    let atp_pos = Align2::CENTER_CENTER
+        .anchor_size(center + vec2(0.0, radius * 0.42), atp.size())
+        .min;
+    // 名字的笔画最低到这里。
+    let floor = atp_pos.y + atp.mesh_bounds.top() - GENE_NAME_GAP;
+    // 画出来的六边形外接圆半径是 radius - 2；四边往里收 GENE_NAME_INSET，边心距少这么多，
+    // 外接圆半径就少它除以 cos 30°。
+    let room = radius - 2.0 - GENE_NAME_INSET / FRAC_PI_6.cos();
+    let line =
+        |text: &str, size: f32| painter.layout_no_wrap(text.to_owned(), bold(size), Color32::WHITE);
+    let top_of = |lines: &[Arc<Galley>]| {
+        let natural = center.y - radius * 0.42;
+        match lines.split_last() {
+            Some((last, above)) => {
+                let ink_bottom = above.iter().map(|galley| galley.size().y).sum::<f32>()
+                    + last.mesh_bounds.bottom();
+                natural.min(floor - ink_bottom)
+            }
+            None => natural,
+        }
+    };
+    let fits = |lines: &[Arc<Galley>], top: f32| {
+        let mut y = top;
+        lines.iter().all(|galley| {
+            let ink = galley
+                .mesh_bounds
+                .translate(vec2(center.x - galley.size().x / 2.0, y));
+            y += galley.size().y;
+            [
+                ink.left_top(),
+                ink.right_top(),
+                ink.left_bottom(),
+                ink.right_bottom(),
+            ]
+            .into_iter()
+            .all(|corner| in_hexagon(corner - center, room))
+        })
+    };
+    let (head, tail) = split_gene_name(name);
+    let mut lines = vec![line(name, GENE_NAME_SIZE)];
+    let mut top = top_of(&lines);
+    let mut size = GENE_NAME_SIZE;
+    // 最小字号的两行也放不下时就用它（现有的基因名在各个半径下都放得下），至少不压 ATP 那行。
+    while !fits(&lines, top) && size >= GENE_NAME_MIN_SIZE {
+        lines = vec![line(&head, size), line(&tail, size)];
+        top = top_of(&lines);
+        size -= GENE_NAME_SIZE_STEP;
+    }
+    for galley in lines {
+        let pos = pos2(center.x - galley.size().x / 2.0, top);
+        top += galley.size().y;
+        painter.galley(pos, galley, Color32::WHITE);
+    }
+    painter.galley(atp_pos, atp, atp_color);
+}
+
+/// 基因名拆成两行：先按 [`GENE_NAME_BREAKS`] 在词与词之间断；表里没有的，有“·”就在那里断开
+/// （换了行两段已经分开，点就不留了），否则对半分、前一行多一个字。
+fn split_gene_name(name: &str) -> (String, String) {
+    let chars: Vec<char> = name.chars().collect();
+    if let Some(&(_, head)) = GENE_NAME_BREAKS.iter().find(|(known, _)| *known == name)
+        && head > 0
+        && head < chars.len()
+    {
+        let (head, tail) = chars.split_at(head);
+        return (head.iter().collect(), tail.iter().collect());
+    }
+    if let Some((head, tail)) = name.split_once('·')
+        && !head.is_empty()
+        && !tail.is_empty()
+    {
+        return (head.to_owned(), tail.to_owned());
+    }
+    let (head, tail) = chars.split_at(chars.len().div_ceil(2));
+    (head.iter().collect(), tail.iter().collect())
+}
+
+/// 相对中心的 `offset` 在不在外接圆半径为 `radius` 的尖顶六边形里（见 [`hexagon`]）：
+/// 左右是两条竖边，上下各两条斜 30° 的边。
+fn in_hexagon(offset: Vec2, radius: f32) -> bool {
+    let (x, y) = (offset.x.abs(), offset.y.abs());
+    x <= radius * FRAC_PI_6.cos() && x * FRAC_PI_6.tan() + y <= radius
+}
+
 /// 基因卡：悬停中的基因，否则是最后点过的那条。
 fn gene_card(ui: &mut Ui, session: &Session, id: Option<&'static str>, color: Color32) {
     theme::section(ui, "基因档案");
@@ -396,18 +535,25 @@ fn gene_card(ui: &mut Ui, session: &Session, id: Option<&'static str>, color: Co
     };
     let selected = session.workshop.picked.contains(&node.id);
     ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(node.name_zh)
-                .font(bold(17.0))
-                .color(Color32::WHITE),
-        );
-        ui.label(RichText::new(node.name_en).font(display(12.0)).color(FAINT));
+        // 先从右边排上标记，名字排在剩下的地方，英文名放不下就截短（悬停看全名）。横排里的字不折行，
+        // 这一栏窄时（界面放大、窗口小）长名字会把它撑宽，整个弹窗跟着变宽、冒出屏幕。
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if selected {
                 theme::chip(ui, "已加入设计", color);
             } else {
                 theme::chip(ui, "未加入", FAINT);
             }
+            ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(node.name_zh)
+                        .font(bold(17.0))
+                        .color(Color32::WHITE),
+                );
+                ui.add(
+                    egui::Label::new(RichText::new(node.name_en).font(display(12.0)).color(FAINT))
+                        .truncate(),
+                );
+            });
         });
     });
     ui.add_space(2.0);
@@ -721,14 +867,18 @@ pub fn strain_stats(ui: &mut Ui, spec: &StrainSpec, planet: &contracts::PlanetSn
 fn synthesis(ui: &mut Ui, frame: &Frame, session: &mut Session) {
     let total = ui.available_width();
     let left = (total * 0.4).clamp(360.0, 460.0);
+    // 两栏之间空出 `space`，egui 还在左栏后面跟一个部件间距。右栏扣掉这两样，两栏正好排满 total，
+    // 和设计页一样宽（见 designer）。
+    let space = 14.0;
+    let right = total - left - space - ui.spacing().item_spacing.x;
     ui.horizontal_top(|ui| {
         ui.vertical(|ui| {
             ui.set_width(left);
             synthesis_form(ui, frame, session);
         });
-        ui.add_space(14.0);
+        ui.add_space(space);
         ui.vertical(|ui| {
-            ui.set_width(total - left - 20.0);
+            ui.set_width(right);
             synthesis_records(ui, session);
         });
     });

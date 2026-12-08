@@ -327,7 +327,8 @@ pub fn draw_briefing(frame: &Frame, game: &mut Game) {
             let button = 44.0;
             let body_max =
                 theme::modal_body_max(ui, top, ui.spacing().item_spacing.y + gap + button);
-            ScrollArea::vertical()
+            // 每一局只看这一次：从顶上的目标那句看起。
+            theme::body_scroll(theme::just_opened(ui))
                 .id_salt("briefing_body")
                 .max_height(body_max)
                 // 弹窗（Area）只给内容上一帧的大小；不设下限滚动区会一直卡在首帧的高度。

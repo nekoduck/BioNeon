@@ -7,9 +7,9 @@ use bevy_egui::egui::{
     self, Align, Align2, Color32, CornerRadius, Id, Layout, Rect, RichText, ScrollArea, Sense,
     TextEdit, Ui, vec2,
 };
-use contracts::{HABITABILITY_WIN_THRESHOLD, SourceModule};
+use contracts::{HABITABILITY_WIN_THRESHOLD, SourceModule, StrainCategory};
 use eco_sim::atmosphere::{ICEBALL_TEMP_C, K2_CO2};
-use eco_sim::ecology::Fitness;
+use eco_sim::ecology::{BIOMASS_CAP, Fitness, VIRUS_HOST_YIELD};
 use eco_sim::planet::{
     O2_BAND_PCT, RADIATION_MAX, SOIL_MIN, TEMP_BAND_C, TOXIN_MAX, habitability_checklist,
 };
@@ -17,6 +17,7 @@ use orchestrator::{LandingOutcome, SynthesisTarget, shown_habitability};
 
 use super::Frame;
 use super::hud::habitability_color;
+use super::launch::{virus_cap, virus_hosts};
 use super::report::{mutation_card, patch_summary};
 use super::workshop::strain_stats;
 use crate::session::{Modal, Session, WorkshopTab};
@@ -660,6 +661,13 @@ pub fn draw_colony(frame: &Frame, session: &mut Session, id: &str) {
     let planet = session.campaign.planet().clone();
     let color = category_color(colony.spec.category);
     let alive = colony.alive();
+    // 菌量的分母是结算时管着这株菌的上限，照内核：细菌、真菌是生态位上限，病毒按宿主定。
+    // 病毒的宿主和发射台用同一个算法（见 launch::virus_hosts），连这一年已经发出、结算时一并
+    // 算作宿主的火箭也算上：下一次结算定菌量涨还是缩，用的正是这个上限；只看镜像的话，这一年发过
+    // 细菌、真菌以后，这里的上限就和点“发射增援”打开的发射台对不上了。
+    let hosts =
+        (colony.spec.category == StrainCategory::Virus).then(|| virus_hosts(&session.campaign));
+    let cap = hosts.map_or(BIOMASS_CAP, virus_cap);
     // 补丁不封顶，每条一百多高：中间两栏和补丁列表放进滚动区，名字一行（带“关闭”）和底部按钮行留在外面，
     // 否则详情比屏幕高时两头一起被裁掉。
     let mut close = false;
@@ -698,7 +706,9 @@ pub fn draw_colony(frame: &Frame, session: &mut Session, id: &str) {
                 .y
                 .max(ui.spacing().interact_size.y);
             let body_max = theme::modal_body_max(ui, top, ui.spacing().item_spacing.y + gap + row);
-            ScrollArea::vertical()
+            // 弹出来时从顶上的菌量看起。菌株编号每一局都从头排起，不这样的话，下一局同一个编号的
+            // 是另一株菌，打开详情却停在上一局那株滚到的地方。
+            theme::body_scroll(theme::just_opened(ui))
                 .id_salt(("colony_body", id))
                 .max_height(body_max)
                 // 弹窗（Area）只给内容上一帧的大小；不设下限滚动区会一直卡在首帧的高度。
@@ -716,7 +726,19 @@ pub fn draw_colony(frame: &Frame, session: &mut Session, id: &str) {
                                         .color(if alive { color } else { FAINT }),
                                 );
                                 ui.label(theme::trend(colony.last_change, Some(true), 1));
-                                ui.label(RichText::new("/ 100").font(body(12.0)).color(FAINT));
+                                let cap_label = ui.label(
+                                    RichText::new(format!("/ {cap:.0}"))
+                                        .font(body(12.0))
+                                        .color(FAINT),
+                                );
+                                if let Some(hosts) = hosts {
+                                    cap_label.on_hover_text(format!(
+                                        "病毒靠宿主繁殖：宿主是本土菌和己方的细菌、真菌，算上这一年\
+                                         已经发出的火箭约 {hosts:.0}；上限是宿主的 \
+                                         {VIRUS_HOST_YIELD:.0} 倍、不超过 {BIOMASS_CAP:.0}，\
+                                         菌量超过上限就会因宿主不足而萎缩。"
+                                    ));
+                                }
                             });
                             let (rect, _) = ui.allocate_exact_size(
                                 vec2(ui.available_width(), 70.0),

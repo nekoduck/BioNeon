@@ -2,11 +2,18 @@
 
 use bevy_egui::egui::{self, Align, Color32, Id, Layout, RichText, Slider, Ui, vec2};
 
-use super::Frame;
+use super::{Frame, UI_SCALE_MAX, UI_SCALE_MIN, fit_zoom};
 use crate::session::{Backend, Game, Modal};
-use crate::theme::{body, bold, display, modal_frame, neon_button, palette::*, tab_button};
+use crate::theme::{self, body, bold, display, modal_frame, neon_button, palette::*, tab_button};
 
 pub fn draw_menu(frame: &Frame, game: &mut Game) {
+    // 设置从这里打开：开着时菜单先不画，关掉设置（完成、Esc、点背景）再回来。`modal` 一直是 Menu，
+    // 这一局照样停着。两个窗口一起画时 egui 按上一帧的先后叠放，点“设置”的按下和松开落在同一帧
+    // （触摸板轻点、帧率低时快点）时两个都要置顶，就沿用旧的先后：设置窗口在标题画面开过、排在菜单
+    // 底下，就一直压在菜单下面，滑块和勾选框点不到，菜单反倒还能点。
+    if game.settings_open {
+        return;
+    }
     // 二次确认记在这一局上，不记在 egui 的临时内存里：按 Esc 关菜单不经过这里，
     // 由 `play` 在菜单关着的每一帧清掉；放弃本局或新开一局时它跟着旧的一局一起扔掉。
     let mut confirm = game
@@ -19,6 +26,7 @@ pub fn draw_menu(frame: &Frame, game: &mut Game) {
         .backdrop_color(Color32::from_black_alpha(150))
         .show(frame.ctx, |ui| {
             ui.set_width(360.0);
+            let top = ui.cursor().top();
             ui.vertical_centered(|ui| {
                 ui.label(RichText::new("PAUSED").font(display(13.0)).color(FAINT));
                 ui.label(RichText::new("指挥中心待机").font(bold(24.0)).color(INK));
@@ -72,7 +80,9 @@ pub fn draw_menu(frame: &Frame, game: &mut Game) {
                     action = Some(MenuAction::Quit);
                 }
                 ui.add_space(14.0);
-                shortcut_sheet(ui);
+                // 快捷键表排在最后：量出上面这一帧实际排了多高（确认提示那一行也算上），剩下的才留给它，
+                // 整个菜单才和别的弹窗一样留在屏幕里（见 theme::modal_body_max）。
+                shortcut_sheet(ui, theme::modal_body_max(ui, top, 0.0));
             });
         });
     if response.backdrop_response.clicked() {
@@ -109,7 +119,14 @@ enum MenuAction {
     Quit,
 }
 
-fn shortcut_sheet(ui: &mut Ui) {
+/// 快捷键表的行距。
+const SHORTCUT_ROW_GAP: f32 = 3.0;
+/// 快捷键表收紧时的行高，比表里一行字（12 号正文约 17.4）略高：表里只有字，
+/// 不必按可交互部件的高度（interact_size.y）留行。
+const SHORTCUT_ROW_TIGHT: f32 = 20.0;
+
+/// `room`：菜单排到这张表时还剩的高度，按 [`theme::modal_body_max`] 算。
+fn shortcut_sheet(ui: &mut Ui, room: f32) {
     let rows = [
         ("空格", "推进一年 / 关闭年报"),
         ("G", "基因工坊"),
@@ -119,9 +136,21 @@ fn shortcut_sheet(ui: &mut Ui) {
         ("拖动 · 滚轮", "转动星球 · 缩放"),
         ("Esc", "暂停 / 关闭窗口"),
     ];
+    // 照常每行按 egui 默认的可交互部件高度留，排得松一些。界面最矮时（ui::MIN_SCREEN）这样排，菜单贴着
+    // 窗口上下边；点过一次“返回标题”多出确认提示那一行，就比屏幕还高，egui 让它居中、上下两头一起裁掉。
+    // 剩的地方不够时把行收紧。只看上面排了多高和屏幕多高，不看这张表自己，收紧了下一帧也不会又放开。
+    let roomy = ui.spacing().interact_size.y;
+    let count = rows.len() as f32;
+    let natural = count * roomy + (count - 1.0) * SHORTCUT_ROW_GAP;
+    let row_height = if natural <= room {
+        roomy
+    } else {
+        SHORTCUT_ROW_TIGHT
+    };
     egui::Grid::new("shortcut_sheet")
         .num_columns(2)
-        .spacing([14.0, 3.0])
+        .spacing([14.0, SHORTCUT_ROW_GAP])
+        .min_row_height(row_height)
         .show(ui, |ui| {
             for (key, action) in rows {
                 ui.label(RichText::new(key).font(display(12.5)).color(CYAN));
@@ -153,7 +182,7 @@ pub fn draw_settings(frame: &Frame, game: &mut Game) {
                 ui.label(RichText::new("界面缩放").color(INK));
                 ui.spacing_mut().slider_width = 220.0;
                 ui.add(
-                    Slider::new(&mut settings.ui_scale, 0.8..=1.6)
+                    Slider::new(&mut settings.ui_scale, UI_SCALE_MIN..=UI_SCALE_MAX)
                         .step_by(0.05)
                         .custom_formatter(|value, _| format!("{:.0}%", value * 100.0))
                         .custom_parser(|text| {
@@ -165,6 +194,16 @@ pub fn draw_settings(frame: &Frame, game: &mut Game) {
                         }),
                 );
             });
+            // 窗口小到按选的缩放排不下时，实际缩放被压低，滑块上还是玩家选的值：说一声实际是多少。
+            // 按显示出来的百分数比，免得写出一个和滑块一样的数。
+            let actual = fit_zoom(frame.ctx, settings.ui_scale);
+            if (actual * 100.0).round() < (settings.ui_scale * 100.0).round() {
+                ui.label(
+                    RichText::new(format!("窗口较小，界面实际缩放 {:.0}%", actual * 100.0))
+                        .font(body(11.5))
+                        .color(FAINT),
+                );
+            }
             ui.add_space(4.0);
             ui.checkbox(&mut settings.yearly_report, "每年结算后弹出年度简报");
             ui.label(

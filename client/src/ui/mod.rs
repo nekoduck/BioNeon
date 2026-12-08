@@ -23,9 +23,28 @@ use crate::session::{Game, Modal, Screen, Session, Tone};
 use crate::theme;
 use crate::visual::{Layer, PlanetView};
 
+/// 设置里界面缩放滑块的范围。
+pub const UI_SCALE_MIN: f32 = 0.8;
+pub const UI_SCALE_MAX: f32 = 1.6;
+/// 布局的设计下限（egui 点）：默认的 1600×900 窗口开到滑块最大的 160% 时正好这么大，
+/// HUD、暂停菜单和各个弹窗都按不小于它排。再小的话 HUD 各块互相压住，暂停菜单冒出窗口，
+/// 所以窗口小到按玩家选的缩放排不下它时，压低实际缩放（见 [`fit_zoom`]）。
+pub const MIN_SCREEN: Vec2 = Vec2::new(1000.0, 562.5);
+
 pub fn setup_style(mut contexts: EguiContexts) -> Result {
     theme::install(contexts.ctx_mut()?);
     Ok(())
+}
+
+/// 实际用的界面缩放：玩家选的缩放，但界面不能因此小过 [`MIN_SCREEN`]。设置里存的还是玩家选的值，
+/// 窗口放大后自动回到它。
+pub fn fit_zoom(ctx: &egui::Context, ui_scale: f32) -> f32 {
+    // 窗口在缩放 1 时有多少点：这一帧的界面尺寸乘这一帧生效的缩放。新设的缩放下一帧才生效，
+    // 生效前尺寸和 zoom_factor() 都还是旧的，乘出来照样是窗口大小，所以压出来的值不会一帧一跳。
+    let window = ctx.content_rect().size() * ctx.zoom_factor();
+    ui_scale
+        .min(window.x / MIN_SCREEN.x)
+        .min(window.y / MIN_SCREEN.y)
 }
 
 /// 把界面状态同步到场景：自转开关、相机构图、过场开始时的镜头转向。
@@ -127,14 +146,17 @@ pub fn draw(
     mut exit: MessageWriter<AppExit>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
-    if (ctx.zoom_factor() - game.settings.ui_scale).abs() > 0.001 {
-        ctx.set_zoom_factor(game.settings.ui_scale);
+    let zoom = fit_zoom(&ctx, game.settings.ui_scale);
+    if (ctx.zoom_factor() - zoom).abs() > 0.001 {
+        ctx.set_zoom_factor(zoom);
     }
     let projector = camera.single().ok().map(|(camera, transform)| Projector {
         camera,
         transform,
         rotation: clock.rotation(),
         eye: transform.translation(),
+        // 用这一帧生效的缩放，不用上面刚算出的 zoom：set_zoom_factor 下一帧才生效，
+        // 这一帧的屏幕尺寸和指针位置都还按旧缩放换算，投影出来的点要和它们对得上。
         zoom: ctx.zoom_factor(),
     });
     let frame = Frame {
@@ -168,7 +190,7 @@ fn play(frame: &Frame, game: &mut Game, view: &mut PlanetView) {
     if !matches!(session.modal, Modal::Colony(_)) {
         session.selected_colony = None;
     }
-    hud::draw(frame, session, &game.settings, view);
+    hud::draw(frame, session, &game.settings, game.settings_open, view);
     // 工坊里的就地提示只在这次打开工坊期间有效。
     if session.modal != Modal::Workshop {
         session.workshop.message = None;

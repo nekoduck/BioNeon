@@ -14,7 +14,7 @@ mod ui;
 mod visual;
 
 use bevy::prelude::*;
-use bevy::window::WindowResolution;
+use bevy::window::{WindowResizeConstraints, WindowResolution};
 use bevy_egui::{EguiPlugin, EguiPrimaryContextPass};
 
 fn main() {
@@ -23,6 +23,13 @@ fn main() {
             primary_window: Some(Window {
                 title: "创世菌株 · Genesis Strain".into(),
                 resolution: WindowResolution::new(1600, 900),
+                // 界面不会小过布局的设计下限，窗口再小只能压低缩放（见 ui::fit_zoom）。窗口最小就到
+                // 缩放压到滑块最小值时正好放得下的大小，再小字就比玩家在设置里能选的最小号还小。
+                resize_constraints: WindowResizeConstraints {
+                    min_width: ui::MIN_SCREEN.x * ui::UI_SCALE_MIN,
+                    min_height: ui::MIN_SCREEN.y * ui::UI_SCALE_MIN,
+                    ..default()
+                },
                 ..default()
             }),
             ..default()

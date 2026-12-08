@@ -5,7 +5,7 @@
 
 use bevy_egui::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, Id, Layout, RichText, ScrollArea,
-    Sense, Stroke, StrokeKind, Ui, vec2,
+    Sense, Stroke, StrokeKind, TextStyle, Ui, vec2,
 };
 use contracts::{PayloadTier, StrainCategory, StrainSpec};
 use eco_sim::ecology::{ATP_BUDGET, BIOMASS_CAP, Fitness, VIRUS_HOST_YIELD, starvation_survival};
@@ -68,25 +68,22 @@ pub fn draw(frame: &Frame, session: &mut Session) {
             // 两栏都限在弹窗放得下的高度里：弹窗比屏幕高时 egui 让它居中、两头一起裁，
             // 标题行的“关闭”和底下的发射按钮就点不到了。窗口矮或界面放大时两栏各自滚动。
             let body_max = theme::modal_body_max(ui, top, 0.0);
+            // 发射台刚打开、或者在左栏换了一份设计时，右栏从顶上的载荷看起。打开发射台的地方很多
+            // （底栏、快捷键、菌落详情、设计库），刚打开只在这里认一次。
+            let opened = theme::just_opened(ui);
+            let shown = session.launch.design.clone();
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(330.0);
                     design_list(ui, session, body_max);
                 });
                 ui.add_space(14.0);
+                let from_top = opened || session.launch.design != shown;
                 ui.vertical(|ui| {
                     ui.set_width(500.0);
-                    ScrollArea::vertical()
-                        .id_salt("launch_panel")
-                        .max_height(body_max)
-                        // 弹窗（Area）只给内容上一帧的大小；不设下限滚动区会一直卡在首帧的高度。
-                        .min_scrolled_height(body_max)
-                        .auto_shrink([false, true])
-                        .show(ui, |ui| {
-                            if launch_panel(ui, frame, session) {
-                                close = true;
-                            }
-                        });
+                    if launch_panel(ui, frame, session, body_max, from_top) {
+                        close = true;
+                    }
                 });
             });
         });
@@ -213,8 +210,16 @@ fn design_list(ui: &mut Ui, session: &mut Session, room: f32) {
         });
 }
 
-/// 返回 true 表示已经发射、可以关闭。
-fn launch_panel(ui: &mut Ui, frame: &Frame, session: &mut Session) -> bool {
+/// 右栏：载荷、数量、着陆前体检放进滚动区，发射按钮和它下面那一行钉在滚动区下面。窗口矮或界面
+/// 放大时只有上面这些滚动，发射按钮总在眼前，不用先把这一栏滚到底才找得到。
+/// `room`：这一栏最多能占的高度；`from_top`：滚动区这一帧回到顶上。返回 true 表示已经发射、可以关闭。
+fn launch_panel(
+    ui: &mut Ui,
+    frame: &Frame,
+    session: &mut Session,
+    room: f32,
+    from_top: bool,
+) -> bool {
     let Some(design_id) = session.launch.design.clone() else {
         return false;
     };
@@ -223,15 +228,81 @@ fn launch_panel(ui: &mut Ui, frame: &Frame, session: &mut Session) -> bool {
     };
     let spec = settled_spec(&session.campaign, design);
     let inherited = inherited_note(&session.campaign, design, &spec);
+    let color = category_color(spec.category);
+    // 滚动区下面是一个行距、空当、发射按钮、一个行距和按钮下面那一行。那一行按正文字号留一行：
+    // 不能发射的原因都只有一行；能发射时换成预览版说明，字更小，不会更高。
+    let gap = 10.0;
+    let button = 46.0;
+    let below =
+        2.0 * ui.spacing().item_spacing.y + gap + button + ui.text_style_height(&TextStyle::Body);
+    let info_max = room - below;
+    theme::body_scroll(from_top)
+        .id_salt("launch_panel")
+        .max_height(info_max)
+        // 弹窗（Area）只给内容上一帧的大小；不设下限滚动区会一直卡在首帧的高度。
+        .min_scrolled_height(info_max)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            launch_info(ui, session, &design_id, &spec, inherited)
+        });
+
+    ui.add_space(gap);
+    let blocked = session.launch_blocked();
+    let (tier, count) = (session.launch.tier, session.launch.count);
+    let label = format!("发射 {} ×{count}  ▶", text::tier_zh(tier));
+    let mut launched = false;
+    if neon_button(
+        ui,
+        &label,
+        color,
+        blocked.is_none(),
+        vec2(ui.available_width(), button),
+    )
+    .clicked()
+    {
+        let facing = frame
+            .projector
+            .as_ref()
+            .map(|projector| projector.facing_local())
+            .unwrap_or(bevy::math::Vec3::Z);
+        match session.launch(&design_id, tier, count, facing, frame.now) {
+            Ok(()) => launched = true,
+            Err(error) => {
+                session.toast(crate::session::Tone::Bad, "发射失败", error, frame.now);
+            }
+        }
+    }
+    // 不能发射时写原因；能发射时写预览版说明，这时它才用得上。
+    let status = match blocked {
+        Some(reason) => RichText::new(reason).color(AMBER),
+        None => RichText::new("预览版：地球端（资金、舆论）尚未接入，发射暂不计成本。")
+            .font(body(11.5))
+            .color(FAINT),
+    };
+    ui.label(status);
+    launched
+}
+
+/// 右栏滚动区里的载荷、数量、着陆前体检和着陆区。`spec` 是这份设计落地后按哪套性状结算
+/// （见 [`settled_spec`]），`inherited` 是那套性状和蓝图不一样时的说明（见 [`inherited_note`]）。
+fn launch_info(
+    ui: &mut Ui,
+    session: &mut Session,
+    design_id: &str,
+    spec: &StrainSpec,
+    inherited: Option<String>,
+) {
     let planet = session.campaign.planet().clone();
     let color = category_color(spec.category);
-    let no_rivalry = no_native_rivalry(&spec, &planet);
+    let no_rivalry = no_native_rivalry(spec, &planet);
     // eco_sim 按菌株编号记下这一年来过方舟的菌株，结算时整片菌落都不计本土菌竞争，后发的探针送下去的
     // 菌也在里面。所以这一年已经发过这份设计的方舟，探针卡就不能再说要抢地盘；方舟卡那句本来就对。
-    let ark_this_year = session
+    let arks_this_year = session
         .campaign
         .in_transit()
-        .any(|launch| launch.design_id == design_id && launch.tier == PayloadTier::Ark);
+        .filter(|launch| launch.design_id == design_id && launch.tier == PayloadTier::Ark)
+        .count();
+    let ark_this_year = arks_this_year > 0;
     let probe_no_rivalry = match no_rivalry {
         None if ark_this_year => Some("这一年已发方舟，整片菌落不受排挤"),
         reason => reason,
@@ -266,19 +337,57 @@ fn launch_panel(ui: &mut Ui, frame: &Frame, session: &mut Session) -> bool {
     // 病毒养不到生态位上限：eco_sim 按宿主多少给它定容量，这里照同一个式子算这一年结算时的上限。
     let hosts = (spec.category == StrainCategory::Virus).then(|| virus_hosts(&session.campaign));
     let cap = match hosts {
-        Some(hosts) => format!(
-            "病毒上限约 {:.0}",
-            (hosts * VIRUS_HOST_YIELD).min(BIOMASS_CAP)
-        ),
+        Some(hosts) => format!("病毒上限约 {:.0}", virus_cap(hosts)),
         None => format!("生态位上限 {BIOMASS_CAP:.0}"),
     };
-    ui.label(
-        RichText::new(format!(
+    // 这一批会并进同编号的菌落：eco_sim 投放时就把菌量加上去、封顶在生态位上限（病毒也一样，
+    // 病毒上限要到结算时才管）。菌落已经在了、或者这一年已经往它发过火箭时，只写送达多少会让人
+    // 以为全都用得上，所以写明落地后菌落有多少；被生态位上限截掉的那截单独用琥珀色说出来。
+    let now = session
+        .campaign
+        .colony(design_id)
+        .map_or(0.0, |colony| colony.spec.biomass);
+    let on_way = in_transit_payload(&session.campaign, design_id);
+    let before = landed_biomass(&session.campaign, design_id);
+    let after = (before + expected).min(BIOMASS_CAP);
+    let joined = match (now > 0.0, on_way > 0.0) {
+        (true, true) => Some(format!(
+            "菌落现有的 {now:.1} 和这一年已经发出的约 {on_way:.0}"
+        )),
+        (true, false) => Some(format!("菌落现有的 {now:.1}")),
+        (false, true) => Some(format!("这一年已经发出的约 {on_way:.0}")),
+        (false, false) => None,
+    };
+    let note = match joined {
+        Some(joined) => format!(
+            "预计送达菌量约 {expected:.0}；加上{joined}，落地后菌落约 {after:.0}（{cap}）。"
+        ),
+        None => format!(
             "预计送达菌量约 {expected:.0}（{cap}）。同一年同一份设计的多发火箭会落进同一片菌落。"
-        ))
-        .font(body(12.0))
-        .color(DIM),
-    );
+        ),
+    };
+    ui.label(RichText::new(note).font(body(12.0)).color(DIM));
+    // 截掉的不到 0.5，取整写出来是 0，不必提。
+    let lost = before + expected - after;
+    if lost >= 0.5 {
+        // 说菌落“已经到了上限”得有十足把握：这一年发出的探针坠没坠要到结算才公布，上面只能按期望算；
+        // 镜像里的菌量加上不会坠毁的方舟，才是引擎里实打实有的。只是按期望顶到上限时，照期望说截掉多少。
+        let full = now + arks_this_year as f64 * ARK_BIOMASS >= BIOMASS_CAP;
+        // 营养基质不看菌量：eco_sim 投放方舟时就记下这株菌，这一年结算时整片菌落都不计本土菌竞争。
+        // 要和本土菌抢地盘、这一年又还没发过这份设计的方舟时，菌落满了，这批方舟也不算白发。
+        let shelters = tier == PayloadTier::Ark && no_rivalry.is_none() && !ark_this_year;
+        let warning = if !full {
+            format!("超出生态位上限的约 {lost:.0} 会白白浪费。")
+        } else if shelters {
+            format!(
+                "菌落已经到了生态位上限 {BIOMASS_CAP:.0}，这批方舟送下去的菌量全部白白浪费，\
+                 只有营养基质还管用：这一年整片菌落不受本土菌排挤。"
+            )
+        } else {
+            format!("菌落已经到了生态位上限 {BIOMASS_CAP:.0}，这一批送下去全部白白浪费。")
+        };
+        ui.label(RichText::new(warning).font(body(12.0)).color(AMBER));
+    }
     if let Some(hosts) = hosts {
         ui.label(
             RichText::new(format!(
@@ -293,12 +402,12 @@ fn launch_panel(ui: &mut Ui, frame: &Frame, session: &mut Session) -> bool {
 
     ui.add_space(10.0);
     theme_section(ui, "④ 着陆前体检");
-    forecast(ui, &spec, &planet);
+    forecast(ui, spec, &planet);
     if let Some(note) = inherited {
         ui.label(RichText::new(note).font(body(12.0)).color(VIOLET));
     }
 
-    let anchored = session.campaign.colony(&design_id).is_some()
+    let anchored = session.campaign.colony(design_id).is_some()
         || session
             .campaign
             .launches()
@@ -314,46 +423,10 @@ fn launch_panel(ui: &mut Ui, frame: &Frame, session: &mut Session) -> bool {
         .font(body(12.0))
         .color(FAINT),
     );
-
-    ui.add_space(10.0);
-    let blocked = session.launch_blocked();
-    let label = format!("发射 {} ×{count}  ▶", text::tier_zh(tier));
-    let mut launched = false;
-    if neon_button(
-        ui,
-        &label,
-        color,
-        blocked.is_none(),
-        vec2(ui.available_width(), 46.0),
-    )
-    .clicked()
-    {
-        let facing = frame
-            .projector
-            .as_ref()
-            .map(|projector| projector.facing_local())
-            .unwrap_or(bevy::math::Vec3::Z);
-        match session.launch(&design_id, tier, count, facing, frame.now) {
-            Ok(()) => launched = true,
-            Err(error) => {
-                session.toast(crate::session::Tone::Bad, "发射失败", error, frame.now);
-            }
-        }
-    }
-    if let Some(reason) = blocked {
-        ui.label(RichText::new(reason).color(AMBER));
-    }
-    ui.add_space(4.0);
-    ui.label(
-        RichText::new("预览版：地球端（资金、舆论）尚未接入，发射暂不计成本。")
-            .font(body(11.5))
-            .color(FAINT),
-    );
-    launched
 }
 
 /// `no_rivalry`：这一档载荷送下去的菌落地后不用和本土菌抢地盘的原因（见 [`no_native_rivalry`]；
-/// 探针卡还要算上这一年已经发过的方舟，见 [`launch_panel`]）。
+/// 探针卡还要算上这一年已经发过的方舟，见 [`launch_info`]）。
 fn tier_card(
     ui: &mut Ui,
     tier: PayloadTier,
@@ -557,7 +630,7 @@ fn inherited_note(campaign: &Campaign, design: &Design, settled: &StrainSpec) ->
 /// 落地后为什么不用和本土菌抢地盘；`None` 表示要抢。照 eco_sim `step_colony` 的竞争项：
 /// 病毒、带压制本土菌基因的菌株不计竞争，其余按本土菌量算，本土菌绝迹后也是 0。
 /// 竞争项里还有方舟基质那一条（`sheltered`），它只管着陆那一年、看发了什么载荷，不在这里算，
-/// 见 [`launch_panel`]。
+/// 见 [`launch_info`]。
 /// 不用抢的时候，探针“抢地盘”和方舟营养基质“挡住排挤”都无从谈起，卡片上换成原因。
 fn no_native_rivalry(
     spec: &StrainSpec,
@@ -583,30 +656,42 @@ fn expected_delivery(tier: PayloadTier, count: u32) -> f64 {
     count as f64 * each
 }
 
+/// `design_id` 这一年已经发出、还没结算的火箭期望送达的菌量（探针扣掉坠毁的概率：
+/// 坠没坠要到结算才公布）。
+fn in_transit_payload(campaign: &Campaign, design_id: &str) -> f64 {
+    campaign
+        .in_transit()
+        .filter(|launch| launch.design_id == design_id)
+        .map(|launch| expected_delivery(launch.tier, 1))
+        .sum()
+}
+
+/// 这一年已经发出的火箭都落地以后，`design_id` 那片菌落在引擎里的菌量（期望值）。
+/// eco_sim 投放时就把送达的菌量并进同编号的菌落（灭绝的菌落菌量是 0，就此复活），每发都封顶在
+/// 生态位上限，和全加上再封顶一次是一回事；镜像的菌量要到结算才更新，所以把这一年的期望送达量补上。
+fn landed_biomass(campaign: &Campaign, design_id: &str) -> f64 {
+    let now = campaign
+        .colony(design_id)
+        .map_or(0.0, |colony| colony.spec.biomass);
+    (now + in_transit_payload(campaign, design_id)).min(BIOMASS_CAP)
+}
+
 /// 这一年结算时病毒能感染的宿主，照 eco_sim `step_turn`：本土菌加己方细菌、真菌的菌量。
-/// 这一年发出的火箭投放时就在引擎里加上了菌量，结算时一并算作宿主；镜像的菌量要到结算才更新，
-/// 所以按期望送达量补上，同一株照样封顶在生态位上限。
-fn virus_hosts(campaign: &Campaign) -> f64 {
-    let mut own: Vec<(&str, f64)> = campaign
-        .colonies()
-        .iter()
-        .filter(|colony| colony.spec.category != StrainCategory::Virus)
-        .map(|colony| (colony.id(), colony.spec.biomass))
-        .collect();
-    for launch in campaign.in_transit() {
-        if campaign
-            .design(&launch.design_id)
-            .is_none_or(|design| design.spec.category == StrainCategory::Virus)
-        {
-            continue;
-        }
-        let payload = expected_delivery(launch.tier, 1);
-        match own.iter_mut().find(|(id, _)| *id == launch.design_id) {
-            Some((_, biomass)) => *biomass = (*biomass + payload).min(BIOMASS_CAP),
-            None => own.push((launch.design_id.as_str(), payload)),
-        }
-    }
-    campaign.planet().native_biomass + own.iter().map(|(_, biomass)| biomass).sum::<f64>()
+/// 这一年发出的火箭投放时就在引擎里加上了菌量，结算时一并算作宿主（见 [`landed_biomass`]）。
+/// 每片菌落都出自一份设计，所以按设计逐个算，还没落过地、只在路上的也算进去。
+pub(super) fn virus_hosts(campaign: &Campaign) -> f64 {
+    campaign.planet().native_biomass
+        + campaign
+            .designs()
+            .iter()
+            .filter(|design| design.spec.category != StrainCategory::Virus)
+            .map(|design| landed_biomass(campaign, design.id()))
+            .sum::<f64>()
+}
+
+/// 病毒菌落的上限，照 eco_sim `step_colony`：宿主菌量的 VIRUS_HOST_YIELD 倍，不超过生态位上限。
+pub(super) fn virus_cap(hosts: f64) -> f64 {
+    (hosts * VIRUS_HOST_YIELD).min(BIOMASS_CAP)
 }
 
 fn theme_section(ui: &mut Ui, title: &str) {

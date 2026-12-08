@@ -5,8 +5,8 @@ use std::sync::Arc;
 
 use bevy_egui::egui::{
     self, Align2, Color32, CornerRadius, CursorIcon, FontData, FontDefinitions, FontFamily, FontId,
-    Frame, Margin, Pos2, Rect, Response, RichText, Sense, Shadow, Shape, Stroke, StrokeKind,
-    TextStyle, Ui, Vec2, pos2, vec2,
+    Frame, Margin, Pos2, Rect, Response, RichText, ScrollArea, Sense, Shadow, Shape, Stroke,
+    StrokeKind, TextStyle, Ui, Vec2, pos2, vec2,
 };
 use contracts::StrainCategory;
 
@@ -231,6 +231,25 @@ pub fn modal_body_max(ui: &Ui, top: f32, below: f32) -> f32 {
     let above = ui.cursor().top() - top;
     // 屏幕矮到这个地步弹窗总归要出屏，至少让正文还有一截能看能滚。
     (modal_content_max(ui.ctx()) - above - below).max(160.0)
+}
+
+/// `ui` 所在的窗口是不是这一帧才弹出来：egui 上一帧没画它。第一次弹出时 egui 先排一帧不显示的
+/// 量尺寸，那一帧也算。用 egui 自己记的这一笔，不在每个打开窗口的地方各记一次。
+pub fn just_opened(ui: &Ui) -> bool {
+    ui.ctx()
+        .memory(|mem| !mem.areas().visible_last_frame(&ui.layer_id()))
+}
+
+/// 弹窗正文的竖向滚动区，`from_top` 时这一帧回到顶上。egui 按 id 记着每个滚动区滚到哪里、
+/// 从不清掉，弹窗里的 id 又每一局都一样：不回到顶上，下一局的简报、结局和同一年的年报都停在
+/// 上一局滚到的地方，开头藏在上面，浮动滚动条不悬停又看不见，玩家不知道上面还有东西。
+pub fn body_scroll(from_top: bool) -> ScrollArea {
+    let area = ScrollArea::vertical();
+    if from_top {
+        area.vertical_scroll_offset(0.0)
+    } else {
+        area
+    }
 }
 
 /// 子卡片：深一点的底 + 左侧色条。

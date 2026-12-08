@@ -4,10 +4,10 @@
 //! 异星演化判定在后台跑，结果出来后年报里的“演化”一栏会翻开。
 
 use bevy_egui::egui::{
-    self, Align, Color32, CornerRadius, Id, Layout, Rect, RichText, ScrollArea, Sense, Ui, pos2,
-    vec2,
+    self, Align, Color32, CornerRadius, Id, Layout, Rect, RichText, Sense, Ui, pos2, vec2,
 };
 use contracts::{HABITABILITY_WIN_THRESHOLD, MutationEvent, PlanetSnapshot, StrainPatch};
+use eco_sim::ecology::BIOMASS_CAP;
 use orchestrator::{Ending, PatchSource, Phase, YearReport, shown_habitability};
 
 use super::Frame;
@@ -58,12 +58,25 @@ pub fn draw_report(frame: &Frame, session: &mut Session, year: u32) {
                 top,
                 ui.spacing().item_spacing.y + gap + button,
             ));
-            ScrollArea::vertical()
+            // 弹出来时从顶上的异星演化看起。年报开着等判定时，突变揭晓的那一帧也回到顶上：
+            // 演化一节从等待的两行就地换成整张突变卡，玩家这时要是往下翻着两栏或记录，
+            // 卡片就在视口上方展开，正在读的东西被推下去一大截，揭晓的闪光也看不到。
+            // 揭晓时刻就是那一帧 tick 用的 game.time，frame.now 也是它，以后的帧只会更大：
+            // 用 >= 认出揭晓的那一帧，不拿浮点数比相等。
+            let revealing = session
+                .mutation_reveal
+                .is_some_and(|(turn, at)| turn == year && at >= frame.now);
+            theme::body_scroll(theme::just_opened(ui) || revealing)
                 .id_salt(("report_body", year))
                 .max_height(body_max)
                 // 弹窗（Area）只给内容上一帧的大小；不设下限滚动区会一直卡在首帧的高度。
                 .min_scrolled_height(body_max)
                 .show(ui, |ui| {
+                    // 异星演化排在最前：突变那一年 AI 写的突变是这一年的主角，揭晓的闪光转瞬即逝，
+                    // 排在两栏后面时窗口一矮就落到滚动区下面，玩家看不到它翻开。每年都排在这里：
+                    // 年报开着时判定结果回来，这一节就地翻开，不会换到别处。
+                    evolution(ui, frame, session, &report);
+                    ui.add_space(8.0);
                     ui.horizontal_top(|ui| {
                         ui.vertical(|ui| {
                             ui.set_width(390.0);
@@ -75,8 +88,6 @@ pub fn draw_report(frame: &Frame, session: &mut Session, year: u32) {
                             colony_changes(ui, session, &report);
                         });
                     });
-                    ui.add_space(8.0);
-                    evolution(ui, frame, session, &report);
                     if !report.events.is_empty() {
                         ui.add_space(8.0);
                         theme::section(ui, "这一年的记录");
@@ -130,18 +141,19 @@ fn header(ui: &mut Ui, report: &YearReport, total: u32) {
                     .color(INK),
             );
         });
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        // 宜居指数这一块贴着右边。不能用 ui.vertical：它是左对齐、占满标题右边剩下的整个宽度，
+        // 字会紧跟在标题后面。右对齐的竖排里，横排也从右往左排：读数贴右边、正好在“宜居指数”下面，
+        // 变化量在它左边，和 HUD 顶上的宜居指数一样。
+        ui.with_layout(Layout::top_down(Align::Max), |ui| {
             let after = report.after.habitability;
-            ui.vertical(|ui| {
-                ui.label(RichText::new("宜居指数").font(body(12.0)).color(DIM));
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(format!("{:.1}", shown_habitability(after)))
-                            .font(display(30.0))
-                            .color(habitability_color(after)),
-                    );
-                    ui.label(trend(after - report.before.habitability, Some(true), 1));
-                });
+            ui.label(RichText::new("宜居指数").font(body(12.0)).color(DIM));
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new(format!("{:.1}", shown_habitability(after)))
+                        .font(display(30.0))
+                        .color(habitability_color(after)),
+                );
+                ui.label(trend(after - report.before.habitability, Some(true), 1));
             });
         });
     });
@@ -349,8 +361,9 @@ fn colony_changes(ui: &mut Ui, session: &Session, report: &YearReport) {
             CornerRadius::same(2),
             Color32::from_rgba_unmultiplied(255, 255, 255, 12),
         );
-        let before_w = rect.width() * (change.before / 100.0).clamp(0.0, 1.0) as f32;
-        let after_w = rect.width() * (change.after / 100.0).clamp(0.0, 1.0) as f32;
+        // 各株菌都按生态位上限这一把尺子画，彼此比得出多少；不按病毒自己的上限，它随宿主逐年变。
+        let before_w = rect.width() * (change.before / BIOMASS_CAP).clamp(0.0, 1.0) as f32;
+        let after_w = rect.width() * (change.after / BIOMASS_CAP).clamp(0.0, 1.0) as f32;
         painter.rect_filled(
             Rect::from_min_size(rect.min, vec2(before_w, rect.height())),
             CornerRadius::same(2),
@@ -387,7 +400,14 @@ fn colony_changes(ui: &mut Ui, session: &Session, report: &YearReport) {
         }
     }
     if !any {
-        ui.label(RichText::new("星球上还没有我们的菌。打开发射台送一批上去。").color(FAINT));
+        // 这一年既没有着陆，也没有一株活着的菌进结算（eco_sim 只结算活着的菌落）：
+        // 要么还没发过，要么发过的都已经灭绝了。
+        let empty = if session.campaign.colonies().is_empty() {
+            "星球上还没有我们的菌。打开发射台送一批上去。"
+        } else {
+            "我们的菌群都已灭绝。打开发射台再送一批上去。"
+        };
+        ui.label(RichText::new(empty).color(FAINT));
     }
 }
 
@@ -624,7 +644,8 @@ pub fn draw_ending(frame: &Frame, game: &mut Game) {
             let button = 40.0;
             let body_max =
                 theme::modal_body_max(ui, top, ui.spacing().item_spacing.y + gap + button);
-            ScrollArea::vertical()
+            // 弹出来时从顶上的宜居指数曲线看起。
+            theme::body_scroll(theme::just_opened(ui))
                 .id_salt("ending_body")
                 .max_height(body_max)
                 // 弹窗（Area）只给内容上一帧的大小；不设下限滚动区会一直卡在首帧的高度。
