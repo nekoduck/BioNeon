@@ -40,10 +40,10 @@ fn theatre(state: &AiState) -> Result<String, AiError> {
     let coverage = newsroom::cover(&reading);
     drafts::to_json(&TheatreDraft {
         headlines_zh: coverage.headlines.to_vec(),
-        comment_zh: coverage.comment,
+        inquiry_opening_zh: reading.crisis.map(|cue| hearing::opening(&reading, cue)),
         scientist_feedback_zh: reading
             .scientist
             .map(|cue| scientists::feedback(&reading, cue)),
-        crisis_opening_zh: reading.crisis.map(|cue| hearing::opening(&reading, cue)),
+        sharp_comment_zh: coverage.comment,
     })
 }

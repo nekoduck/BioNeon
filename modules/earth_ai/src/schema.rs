@@ -3,7 +3,7 @@
 //! 全部字段必填（结构化输出下，可选字段常被模型写成似是而非的占位值）：
 //! - 承诺没有期限时 `due_in_years` 写 0，不涉及行星读数时 `metric` / `target_kind` 写 `none`、
 //!   `target_value` 写 0；
-//! - 回合剧场里不在 `sections_wanted` 之列的段落写空字符串，Code 当作没写。
+//! - 回合剧场里不用写的段落（没有科学家出声、没有质询）写空字符串，Code 当作没写。
 //!
 //! 结构化输出不支持 `minLength` / `minimum` / `maxItems` 这类约束，语义要求写进每个字段的
 //! `description`（取自 `prompts::field_docs`，和任务指令同一个出处），
@@ -84,6 +84,8 @@ fn statement_brief() -> Value {
     ])
 }
 
+/// 回合剧场。字段名是特意取的：结构化输出按字段名的字典序写各段，写出来的先后就是这里的先后
+/// （原因见 [`crate::drafts::TheatreDraft`]）。
 fn theatre() -> Value {
     object(&[
         (
@@ -94,11 +96,11 @@ fn theatre() -> Value {
                 "items": { "type": "string" }
             }),
         ),
-        ("comment_zh", text(field_docs::COMMENT_ZH)),
+        ("inquiry_opening_zh", text(field_docs::INQUIRY_OPENING_ZH)),
         (
             "scientist_feedback_zh",
             text(field_docs::SCIENTIST_FEEDBACK_ZH),
         ),
-        ("crisis_opening_zh", text(field_docs::CRISIS_OPENING_ZH)),
+        ("sharp_comment_zh", text(field_docs::SHARP_COMMENT_ZH)),
     ])
 }

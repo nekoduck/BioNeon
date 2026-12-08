@@ -7,7 +7,7 @@
 
 pub use ai_infra::ports::{
     AiError, AiState, ChoiceOption, Effort, JevAnswer, JevJudge, JevQuestion, JevQuestionKind,
-    JevRequest, JevResponse, LlmGenerator, LlmProfile, ModelTier,
+    JevRequest, JevResponse, LlmGenerator, LlmProfile, ModelTier, OnTruncation,
 };
 
 use crate::schema;
@@ -45,6 +45,9 @@ impl ai_infra::ports::LlmTask for LlmTask {
     /// - 两个摘要任务（发言、辩护）：Haiku、低 effort —— 只是改写成英文、摘出承诺；
     /// - 回合剧场、质询方回复：Sonnet、中 effort —— 头条、科学家、VC 和听证主席的台词就是
     ///   玩家读到的故事，要犀利、要贴着账本的事实写。中文输出每字折算 token 更多，预算留足。
+    ///
+    /// 输出被截断时：摘要算失败（残缺的摘要会带偏 Jev）；剧场和质询方回复留下已经写出来的部分，
+    /// 写失控的那一段由 `drafts` 裁掉（见 `drafts::TheatreDraft`）。
     fn profile(self) -> LlmProfile {
         match self {
             Self::BriefStatement => LlmProfile {
@@ -52,24 +55,28 @@ impl ai_infra::ports::LlmTask for LlmTask {
                 effort: Effort::Low,
                 max_tokens: 1500,
                 fallback_max_tokens: 3000,
+                on_truncation: OnTruncation::Fail,
             },
             Self::BriefDefense => LlmProfile {
                 tier: ModelTier::Light,
                 effort: Effort::Low,
                 max_tokens: 800,
                 fallback_max_tokens: 2000,
+                on_truncation: OnTruncation::Fail,
             },
             Self::TurnTheatre => LlmProfile {
                 tier: ModelTier::Strong,
                 effort: Effort::Medium,
                 max_tokens: 4000,
                 fallback_max_tokens: 6000,
+                on_truncation: OnTruncation::KeepWritten,
             },
             Self::HearingReply => LlmProfile {
                 tier: ModelTier::Strong,
                 effort: Effort::Medium,
                 max_tokens: 2000,
                 fallback_max_tokens: 4000,
+                on_truncation: OnTruncation::KeepWritten,
             },
         }
     }

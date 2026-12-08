@@ -252,6 +252,18 @@ pub struct LlmProfile {
     pub max_tokens: u32,
     /// 兜底模型（DeepSeek）的输出预算：它会先推理再作答，推理也吃预算，所以比主模型宽。
     pub fallback_max_tokens: u32,
+    /// 主模型的输出写到 `max_tokens` 被截断时怎么办。
+    pub on_truncation: OnTruncation,
+}
+
+/// 主模型（Claude）的输出写到预算上限被截断时怎么办。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OnTruncation {
+    /// 当作失败：残缺的 JSON 不能用。
+    Fail,
+    /// 把已经写出来的部分补全成合法 JSON 交出去。给“各段互不依赖、调用方能把写失控的那一段裁掉”
+    /// 的任务用：前面写完的段落照常用，不白扔这次调用。
+    KeepWritten,
 }
 
 /// 一个模块的 LLM 任务。每个模块定义自己的任务枚举并实现它；真实客户端只通过这里知道任务。

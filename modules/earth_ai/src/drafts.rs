@@ -4,6 +4,9 @@
 //!
 //! 解析分两步：先按结构反序列化，再做语义自检（[`Draft::check`]）——必填文本不能为空、
 //! `_zh` 字段确实是中文、头条正好两条。剧本与真实两套后端走同一道检查。
+//!
+//! 检查之前先整理（[`Draft::normalize`]）：真实 LLM 偶尔在文字里夹带看不见的字符、JSON 的收尾符号，
+//! 或者在一段台词的末尾收不住、拖出一长串结束语。这些在这里去掉，台词的内容不改。
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -47,6 +50,221 @@ fn require_zh_prose(field: &str, value: &str) -> Result<(), String> {
     } else {
         Err(format!("{field} 应该是中文，实际是：{value}"))
     }
+}
+
+/// 科学家随口一说（`remark`）超过这么多字就按“写失控了”处理（见 [`rein_in`]）。
+/// 真实 LLM 的四百来段样本里，正常的九成不到 120 个字，最长的不到 180 个字。
+const REMARK_RUNAWAY_CHARS: usize = 200;
+/// 写失控的随口一说只留开头这么多字以内的整句：失控的样本里，有内容的部分都在这个范围内。
+const REMARK_KEPT_CHARS: usize = 140;
+/// 科学家的内部邮件（`open_conflict`）超过这么多字就按“写失控了”处理。正常的最长 217 个字。
+const EMAIL_RUNAWAY_CHARS: usize = 300;
+/// 写失控的内部邮件只留开头这么多字以内的整句。
+const EMAIL_KEPT_CHARS: usize = 220;
+/// 短评超过这么多字就按“写失控了”处理。短评只有一句话，正常的最长 102 个字。
+const COMMENT_RUNAWAY_CHARS: usize = 160;
+/// 写失控的短评只留开头这么多字以内的整句。
+const COMMENT_KEPT_CHARS: usize = 110;
+/// 质询方的开场白和回复超过这么多字就按“写失控了”处理。正常的最长 249 个字。
+const INQUISITOR_RUNAWAY_CHARS: usize = 400;
+/// 写失控的质询方台词只留开头这么多字以内的整句。
+const INQUISITOR_KEPT_CHARS: usize = 280;
+
+/// 看不见的字符：软连字符、零宽空格、方向控制符之类。
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{FEFF}'
+    )
+}
+
+/// 去掉看不见的字符。真实 LLM 偶尔拿一长串零宽空格垫在一段话的末尾。
+fn strip_invisible(text: String) -> String {
+    if !text.chars().any(is_invisible) {
+        return text;
+    }
+    let visible: String = text.chars().filter(|c| !is_invisible(*c)).collect();
+    visible.trim_end().to_owned()
+}
+
+fn is_sentence_end(c: char) -> bool {
+    matches!(c, '。' | '！' | '？' | '!' | '?')
+}
+
+/// 紧跟在句末标点后面、仍然算在这一句里的符号。
+fn is_closing_mark(c: char) -> bool {
+    matches!(c, '”' | '’' | '"' | '）' | ')' | ']' | '】' | '」' | '』')
+}
+
+/// 引号、括号的嵌套深度变化：左半边 +1，右半边 -1。直引号分不出左右，不算。
+fn nesting_step(c: char) -> i32 {
+    match c {
+        '“' | '（' | '(' | '[' | '【' | '「' | '『' => 1,
+        '”' | '）' | ')' | ']' | '】' | '」' | '』' => -1,
+        _ => 0,
+    }
+}
+
+/// 一句话收尾的地方。
+struct SentenceEnd {
+    /// 这一句（连同紧跟着的引号、括号）结束处的字节位置。
+    end: usize,
+    /// 从开头到这里一共多少个字。
+    chars_so_far: usize,
+    /// 这一句自己有多少个字（空白不算）。
+    chars: usize,
+    /// 到这里引号、括号是不是都闭合了。
+    closed: bool,
+}
+
+/// 把一段话按句末标点切开。只有标点、没有实字的“句子”（失控时垫出来的“??? ????”）不算一句，
+/// 并进后面那一句。
+fn sentence_ends(text: &str) -> Vec<SentenceEnd> {
+    let mut ends = Vec::new();
+    let mut depth = 0;
+    let mut has_words = false;
+    let mut sentence_chars = 0;
+    let mut chars = text.char_indices().enumerate().peekable();
+    while let Some((position, (index, c))) = chars.next() {
+        depth += nesting_step(c);
+        if !c.is_whitespace() {
+            sentence_chars += 1;
+        }
+        if !is_sentence_end(c) {
+            has_words |= c.is_alphanumeric();
+            continue;
+        }
+        let mut end = index + c.len_utf8();
+        let mut chars_so_far = position + 1;
+        while let Some(&(next_position, (next_index, next))) = chars.peek() {
+            if !(is_sentence_end(next) || is_closing_mark(next)) {
+                break;
+            }
+            depth += nesting_step(next);
+            sentence_chars += 1;
+            end = next_index + next.len_utf8();
+            chars_so_far = next_position + 1;
+            chars.next();
+        }
+        if !has_words {
+            continue;
+        }
+        ends.push(SentenceEnd {
+            end,
+            chars_so_far,
+            chars: sentence_chars,
+            closed: depth <= 0,
+        });
+        has_words = false;
+        sentence_chars = 0;
+    }
+    ends
+}
+
+/// 连着这么多句都是短句，就算失控垫出来的尾巴（“就这样。散会。再见。完毕。”）。
+const FILLER_RUN: usize = 3;
+/// 不超过这么多字（连标点）的算短句。
+const FILLER_SENTENCE_CHARS: usize = 6;
+
+/// `text` 开头的若干整句，总长不超过 `max_chars` 个字。
+///
+/// 第一句之后，从第一串连着的短句起都不要（那是失控垫出来的尾巴）。剩下的优先在引号、括号都已闭合的
+/// 句末断开；没有这样的句末，就取上限以内的最后一个句末；第一句就超过上限时留下第一句；
+/// 整段没有句末标点时按字数硬截。
+fn leading_sentences(text: &str, max_chars: usize) -> &str {
+    let ends = sentence_ends(text);
+    let filler_start = ends
+        .windows(FILLER_RUN)
+        .skip(1)
+        .position(|run| {
+            run.iter()
+                .all(|sentence| sentence.chars <= FILLER_SENTENCE_CHARS)
+        })
+        .map_or(ends.len(), |offset| offset + 1);
+    let kept = &ends[..filler_start];
+    let within = || {
+        kept.iter()
+            .take_while(|sentence| sentence.chars_so_far <= max_chars)
+    };
+    let cut = within()
+        .filter(|sentence| sentence.closed)
+        .last()
+        .or_else(|| within().last())
+        .or(kept.first());
+    match cut {
+        Some(sentence) => &text[..sentence.end],
+        None => text
+            .char_indices()
+            .nth(max_chars)
+            .map_or(text, |(index, _)| &text[..index]),
+    }
+}
+
+/// 一段台词写失控时只留开头的几句整话。
+///
+/// 真实 LLM 写结构化输出时，最后一个字符串字段偶尔收不住：话说完了还一句接一句地加结束语
+/// （“就这样。散会。再见。完毕。……”），拖到几百上千字，甚至写满输出上限。超过 `runaway_chars`
+/// 的段落按失控处理，只留开头 `kept_chars` 以内的整句；没超过的原样不动。
+fn rein_in(text: String, runaway_chars: usize, kept_chars: usize) -> String {
+    if text.chars().count() <= runaway_chars {
+        return text;
+    }
+    leading_sentences(before_sign_off(&text), kept_chars).to_owned()
+}
+
+/// 落款之前的部分。句末标点后面紧跟着破折号（“……我只认读数。——Dr. Chen”）算落款：
+/// 失控的段落常常是在这里把话说完、署了名，然后又接着往下写。没有落款就是全文。
+fn before_sign_off(text: &str) -> &str {
+    let mut sentence_just_ended = false;
+    for (index, c) in text.char_indices() {
+        if c == '—' && sentence_just_ended {
+            return text[..index].trim_end();
+        }
+        sentence_just_ended = is_sentence_end(c)
+            || (sentence_just_ended && (is_closing_mark(c) || c.is_whitespace()));
+    }
+    text
+}
+
+/// 科学家段落的长度把关：随口一说和内部邮件各有各的上限。
+///
+/// 哪种写法是 Code 定的（`scientist_mode`），所以由引擎带着 `open_conflict` 来调，不放进
+/// [`Draft::normalize`]。
+pub fn rein_in_scientist(text: String, open_conflict: bool) -> String {
+    if open_conflict {
+        rein_in(text, EMAIL_RUNAWAY_CHARS, EMAIL_KEPT_CHARS)
+    } else {
+        rein_in(text, REMARK_RUNAWAY_CHARS, REMARK_KEPT_CHARS)
+    }
+}
+
+/// 散文字段的通用整理：去掉看不见的字符，再去掉文末夹带的 JSON 收尾符号。
+fn tidy_prose(text: String) -> String {
+    strip_json_tail(strip_invisible(text))
+}
+
+/// 去掉散文末尾夹带的 JSON 收尾符号。
+///
+/// 真实 LLM 偶尔把结构化输出的收尾（`”}}`）写进最后一个字符串里。只在文本以 `}` 结尾时动手：
+/// 去掉这串 `}`，以及紧挨着它、在文中找不到左引号配对的那个右引号。
+fn strip_json_tail(text: String) -> String {
+    let trimmed = text.trim_end();
+    if !trimmed.ends_with('}') {
+        return text;
+    }
+    let body = trimmed.trim_end_matches(['}', ' ']);
+    let unpaired_curly = |rest: &str| rest.matches('“').count() <= rest.matches('”').count();
+    let unpaired_straight = |rest: &str| rest.matches('"').count() % 2 == 0;
+    let body = match (body.strip_suffix('”'), body.strip_suffix('"')) {
+        (Some(rest), _) if unpaired_curly(rest) => rest,
+        (_, Some(rest)) if unpaired_straight(rest) => rest,
+        _ => body,
+    };
+    body.trim_end().to_owned()
 }
 
 /// 承诺不涉及行星读数、或没有可验收目标时的写法。
@@ -112,23 +330,44 @@ impl Draft for StatementBriefDraft {
     }
 }
 
-/// 回合剧场：两条头条、一条评论，按需附科学家反馈和质询方开场白。
+/// 回合剧场：两条头条、一条评论，按需附质询方开场白和科学家反馈。
+///
+/// 字段名是特意取的。Claude 的结构化输出按字段名的字典序写各段，量下来有两条规律：
+/// - **最后一个字符串字段偶尔收不住**（每百回合两到五次）：话说完了还一句接一句地加结束语，
+///   拖到几百上千字，甚至写满输出上限。排在前面的字段没出过这种事。
+/// - **可写可不写的段落不能排在第一个**：开头就是一个空字符串时，后面该写的科学家段落有一半被写成空的。
+///
+/// 所以让必写的头条排第一、只有一句话的短评排最后，可写可不写的两段夹在中间：
+/// `headlines_zh` < `inquiry_opening_zh` < `scientist_feedback_zh` < `sharp_comment_zh`。
+/// 这样排之后一百多个回合里没有再出现收不住或写空；[`rein_in`] 的长度把关留着兜底。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TheatreDraft {
     pub headlines_zh: Vec<String>,
-    pub comment_zh: String,
+    /// 质询方的开场白；这一年没有质询时不写。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inquiry_opening_zh: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scientist_feedback_zh: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub crisis_opening_zh: Option<String>,
+    /// 一句话的读者评论或专栏短评。
+    pub sharp_comment_zh: String,
 }
 
 impl TheatreDraft {
-    /// 结构化输出里“不用写”的段落是空字符串：一律当作没写。
+    /// 结构化输出里“不用写”的段落是空字符串：一律当作没写。各段做通用整理（[`tidy_prose`]）；
+    /// 短评和质询方开场白写失控时只留开头的几句（[`rein_in`]）。科学家段落的长度由引擎把关
+    /// （[`rein_in_scientist`]）。
     fn normalized(mut self) -> Self {
-        let drop_empty = |text: Option<String>| text.filter(|text| !text.trim().is_empty());
-        self.scientist_feedback_zh = drop_empty(self.scientist_feedback_zh);
-        self.crisis_opening_zh = drop_empty(self.crisis_opening_zh);
+        let tidy =
+            |text: Option<String>| text.map(tidy_prose).filter(|text| !text.trim().is_empty());
+        self.headlines_zh = self.headlines_zh.into_iter().map(tidy_prose).collect();
+        self.sharp_comment_zh = rein_in(
+            tidy_prose(self.sharp_comment_zh),
+            COMMENT_RUNAWAY_CHARS,
+            COMMENT_KEPT_CHARS,
+        );
+        self.scientist_feedback_zh = tidy(self.scientist_feedback_zh);
+        self.inquiry_opening_zh = tidy(self.inquiry_opening_zh)
+            .map(|text| rein_in(text, INQUISITOR_RUNAWAY_CHARS, INQUISITOR_KEPT_CHARS));
         self
     }
 }
@@ -148,12 +387,12 @@ impl Draft for TheatreDraft {
         for headline in &self.headlines_zh {
             require_zh_prose("headlines_zh", headline)?;
         }
-        require_zh_prose("comment_zh", &self.comment_zh)?;
+        require_zh_prose("sharp_comment_zh", &self.sharp_comment_zh)?;
         if let Some(feedback) = &self.scientist_feedback_zh {
             require_zh_prose("scientist_feedback_zh", feedback)?;
         }
-        if let Some(opening) = &self.crisis_opening_zh {
-            require_zh_prose("crisis_opening_zh", opening)?;
+        if let Some(opening) = &self.inquiry_opening_zh {
+            require_zh_prose("inquiry_opening_zh", opening)?;
         }
         Ok(())
     }
@@ -178,6 +417,15 @@ pub struct HearingReplyDraft {
 }
 
 impl Draft for HearingReplyDraft {
+    fn normalize(mut self) -> Self {
+        self.reply_zh = rein_in(
+            tidy_prose(self.reply_zh),
+            INQUISITOR_RUNAWAY_CHARS,
+            INQUISITOR_KEPT_CHARS,
+        );
+        self
+    }
+
     fn check(&self) -> Result<(), String> {
         require_zh_prose("reply_zh", &self.reply_zh)
     }

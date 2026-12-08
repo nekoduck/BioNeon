@@ -262,11 +262,13 @@ impl IEarthAIEngine for EarthAiEngine {
         let mut crisis_opening_zh = None;
         if let Some(draft) = theatre {
             headlines_zh = draft.headlines_zh;
-            headlines_zh.push(draft.comment_zh);
-            scientist_feedback_zh = draft
-                .scientist_feedback_zh
-                .filter(|_| sections.scientist.is_some());
-            crisis_opening_zh = draft.crisis_opening_zh;
+            headlines_zh.push(draft.sharp_comment_zh);
+            scientist_feedback_zh = sections.scientist.and_then(|(_, open_conflict)| {
+                draft
+                    .scientist_feedback_zh
+                    .map(|text| drafts::rein_in_scientist(text, open_conflict))
+            });
+            crisis_opening_zh = draft.inquiry_opening_zh;
         }
 
         // 5. 组装：危机上下文带齐一场质询需要的全部信息，引擎自己不记。

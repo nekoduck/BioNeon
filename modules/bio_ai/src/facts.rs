@@ -307,6 +307,10 @@ impl PressureFacts {
     pub fn decisive_pressure_en(&self, crisis: Crisis) -> String {
         let verdict = crisis.describe_en();
         match (self.die_off_cause_en(), crisis) {
+            // 中间地带而又算得出死因：死因就是落点，不再带上“没有单一的决定性危机”那句裁定。
+            (Some(cause), Crisis::Ambiguous) => {
+                format!("engineered cells are dying this year; what is killing them: {cause}")
+            }
             (Some(cause), _) => format!("{verdict}; what killed the engineered cells: {cause}"),
             (None, Crisis::DieOff) => format!("{verdict} with no single dominant cause"),
             (None, _) => verdict.to_owned(),

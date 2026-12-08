@@ -105,7 +105,7 @@ impl EcoSimEngine {
             year,
             0.5,
             format!(
-                "Strain '{}' ({}) was patched: {}",
+                "Strain '{}' ({}) acquired a new trait: {}",
                 colony.name, colony.id, patch.fact_en
             ),
             format!(

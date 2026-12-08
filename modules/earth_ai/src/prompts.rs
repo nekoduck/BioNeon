@@ -93,6 +93,8 @@ pub mod keys {
     pub const CRISIS_KIND: &str = "crisis_kind";
     pub const CRISIS_TRIGGER: &str = "crisis_trigger";
     pub const CRISIS_STAKE_MUSD: &str = "crisis_stake_musd";
+    /// 筹码是哪一笔钱（只在写开场白的 state 里）：免得把往年听证会放行过的钱算进今年的冻结额。
+    pub const CRISIS_STAKE_NOTE: &str = "crisis_stake_note";
     pub const SECTIONS_WANTED: &str = "sections_wanted";
 
     // —— state：听证会 / 质询 ——
@@ -118,6 +120,7 @@ pub mod keys {
     /// 投资方这一轮倾向附加的条件（没了结时也有），给扮演 ApexVC 合伙人的 LLM。
     pub const INVESTOR_CONDITION: &str = "investor_condition";
     pub const NEW_DUE_TURN: &str = "new_due_turn";
+    /// 裁员之后的固定开销；只在裁定带了裁员条件时才写进 state。
     pub const NEW_BURN_RATE_MUSD: &str = "new_burn_rate_musd";
 
     // —— state：记忆裁剪 ——
@@ -213,6 +216,20 @@ pub fn crisis_trigger_en(trigger: CrisisTrigger) -> &'static str {
     }
 }
 
+/// 这场质询的筹码是哪一笔钱。
+pub fn crisis_stake_note_en(kind: CrisisKind) -> &'static str {
+    match kind {
+        CrisisKind::VcCovenantReview => {
+            "the clawback written in the ApexVC covenant; nothing of it has been clawed back at \
+             this inquiry yet"
+        }
+        CrisisKind::GovHearing => {
+            "this year's renewal grant, newly frozen this year; nothing of it has been released \
+             yet, and whatever earlier hearings released or cancelled was other years' money"
+        }
+    }
+}
+
 pub const GRANT_PAID: &str = "paid";
 
 /// 政府拨款这一年的去向。
@@ -286,11 +303,12 @@ pub mod field_docs {
     pub const HEADLINES_ZH: &str = "用简体中文写，正好两条，各不超过 45 个字：两家立场相反的媒体各一条头条，\
         以媒体名开头（如《星环财经》：……）。按 jev_media_angle 定调。promise_quotes_zh 不是 none 时，\
         第一条头条必须用“…”逐字引用其中的原话（一个字都不改），再拿 promises_due_now 里的读数对照。";
-    pub const COMMENT_ZH: &str = "用简体中文写，一句话：一条尖锐、带讽刺的读者评论或专栏短评。";
-    pub const SCIENTIST_FEEDBACK_ZH: &str = "sections_wanted 里没有它时写空字符串。用简体中文写：scientist_speaking 指定的那位科学家的反应。\
+    pub const SHARP_COMMENT_ZH: &str =
+        "用简体中文写，一句话：一条尖锐、带讽刺的读者评论或专栏短评。";
+    pub const SCIENTIST_FEEDBACK_ZH: &str = "用简体中文写：scientist_speaking 指定的那位科学家的反应；只有 scientist_speaking 为 none 时才写空字符串。\
         scientist_mode 为 remark 时一两句话；为 open_conflict 时写成内部邮件或辞职威胁，可以带上另一位科学家的回嘴。\
         Dr. Chen 是保守的老院士，只认数据；Dr. Vance 是激进的合成生物学家，只认速度和钱。";
-    pub const CRISIS_OPENING_ZH: &str = "sections_wanted 里没有它时写空字符串。用简体中文写，三四句话：质询方的开场白。crisis_kind 为 \
+    pub const INQUIRY_OPENING_ZH: &str = "用简体中文写，三四句话：质询方的开场白；只有 crisis_kind 为 none 时才写空字符串。crisis_kind 为 \
         vc_covenant_review 时是 ApexVC 合伙人，为 gov_hearing 时是听证会主席。直接摆出筹码和最要命的事实，\
         promise_quotes_zh 不是 none 时用“…”逐字引用其中的原话，以一个必须回答的问题收尾。";
 
@@ -302,7 +320,7 @@ pub mod field_docs {
         the answer, and no comment on it; the judge compares it with the question itself. Read \
         inquisitor_question_zh only to resolve what a short reply refers to: a bare yes ('I \
         sign', 'agreed') accepts the demand put there, so name that demand.";
-    pub const REPLY_ZH: &str = "用简体中文写，三四句话：质询方对这番辩护的回复。ruling 是游戏已经做出的裁定，\
+    pub const REPLY_ZH: &str = "用简体中文写，三四句话：质询方对这番辩护的回复。ruling 是质询方已经做出的裁定，\
         照它说，数字照抄。hearing_concluded 为 no 时不宣布结果，只提出一个更尖锐的追问：对赌质询里，对方许了新承诺，\
         就把这句承诺连同 investor_condition 写成条款摆上桌面，问签还是不签；对方只认错、没方案，就逼问具体停什么、\
         砍什么、哪一回合验收；听证会追问哪些话说过头了、谁负责、如何更正。不说车轱辘话。";
@@ -347,9 +365,17 @@ fn turn_theatre_instruction() -> String {
     format!(
         "You are the Earth-side press and the inner circle of Project Panspermia, a venture that \
          terraforms the planet Rust-1 with engineered microbes, in a satirical near future. \
-         Write this year's coverage. {}\nscandal_exposed says whether the press caught the \
-         project out this year; gov_grant_status and covenant_outcome say what happened to the \
-         government grant and the VC covenant. When promises_due_now is not 'none', throw that promise back at \
+         Write this year's coverage. {}\nearth_ledger and the keys public_hype, \
+         hype_expectation, gov_trust and vc_patience are the readings at the start of the year, \
+         before this press conference; settlement holds the closing figures. The press, the \
+         scientists and the inquisitor all speak after the settlement: whenever one of them \
+         says where the cash, the runway, public hype, expectation, government trust or VC \
+         patience stands now, it is the closing figure from settlement, and a start-of-year \
+         figure is only ever quoted as what it was.\nscandal_exposed says whether the press \
+         caught the project out this year; gov_grant_status and covenant_outcome say what \
+         happened to the government grant and the VC covenant. When an inquiry opens, \
+         crisis_stake_musd is the money at stake and crisis_stake_note says which money that \
+         is. When promises_due_now is not 'none', throw that promise back at \
          the chief engineer: promise_quotes_zh holds the original Chinese words when the core \
          memories kept them, and the first headline (and the crisis opening, when wanted) must \
          quote them word for word in “…” and set them against the reading in promises_due_now. \
@@ -361,11 +387,12 @@ fn turn_theatre_instruction() -> String {
          Output JSON fields:\n{}",
         field_docs::FACT_RULE,
         field_docs::LANGUAGE_RULE,
+        // 和实际写出来的先后一致（见 `drafts::TheatreDraft`）。
         field_list(&[
             ("headlines_zh", field_docs::HEADLINES_ZH),
-            ("comment_zh", field_docs::COMMENT_ZH),
+            ("inquiry_opening_zh", field_docs::INQUIRY_OPENING_ZH),
             ("scientist_feedback_zh", field_docs::SCIENTIST_FEEDBACK_ZH),
-            ("crisis_opening_zh", field_docs::CRISIS_OPENING_ZH),
+            ("sharp_comment_zh", field_docs::SHARP_COMMENT_ZH),
         ]),
     )
 }
@@ -573,34 +600,43 @@ pub fn turn_eval(facts: &TurnFacts, statement_en: &str) -> JevRequest {
     }
 }
 
-/// Code 结算结果的英文简述：钱和情绪值各自从多少变到多少。
+/// Code 结算结果的英文简述：结算后的钱和情绪值，各自带上年初的数。
+///
+/// 结算后的数写在前面、年初的数标成 “was”：两个数只用箭头隔开时，LLM 会把年初的数当成现在的数引用。
 pub fn settlement_brief_en(
     settlement: &TurnSettlement,
     before: &contracts::EarthSnapshot,
 ) -> String {
     let finance = &settlement.finance;
     let after = &settlement.earth;
+    let runway = if after.burn_rate_musd > 0.0 && finance.cash_after_musd > 0.0 {
+        (finance.cash_after_musd / after.burn_rate_musd).floor()
+    } else {
+        0.0
+    };
     format!(
-        "cash {:.0} -> {:.0} M$ (burn -{:.0}, press conference -{:.0}, government grant +{:.0}, \
-         ApexVC +{:.0}, crowdfunding +{:.0}, covenant penalty -{:.0}); public hype {:.0} -> \
-         {:.0}; expectation {:.0} -> {:.0}; government trust {:.0} -> {:.0}; VC patience {:.0} \
-         -> {:.0}",
-        finance.cash_before_musd,
+        "closing figures after this year's settlement: cash {:.0} M$ (was {:.0} M$ at the start \
+         of the year; burn -{:.0}, press conference -{:.0}, government grant +{:.0}, ApexVC \
+         +{:.0}, crowdfunding +{:.0}, covenant penalty -{:.0}), about {:.0} turns of runway left; \
+         public hype {:.0}/100 (was {:.0}); expectation {:.0}/100 (was {:.0}); government trust \
+         {:.0}/100 (was {:.0}); VC patience {:.0}/100 (was {:.0})",
         finance.cash_after_musd,
+        finance.cash_before_musd,
         finance.burn_musd,
         finance.pr_spend_musd,
         finance.gov_grant_musd,
         finance.vc_funding_musd,
         finance.public_funding_musd,
         finance.covenant_penalty_musd,
-        before.public_hype,
+        runway,
         after.public_hype,
-        before.hype_expectation,
+        before.public_hype,
         after.hype_expectation,
-        before.gov_trust,
+        before.hype_expectation,
         after.gov_trust,
-        before.vc_patience,
+        before.gov_trust,
         after.vc_patience,
+        before.vc_patience,
     )
 }
 
@@ -613,14 +649,16 @@ pub struct TheatreSections {
 }
 
 impl TheatreSections {
+    /// 要写的段落，按写出来的先后列（见 [`crate::drafts::TheatreDraft`]）。
     pub fn wanted_en(&self) -> String {
-        let mut sections = vec!["headlines_zh", "comment_zh"];
+        let mut sections = vec!["headlines_zh"];
+        if self.crisis.is_some() {
+            sections.push("inquiry_opening_zh");
+        }
         if self.scientist.is_some() {
             sections.push("scientist_feedback_zh");
         }
-        if self.crisis.is_some() {
-            sections.push("crisis_opening_zh");
-        }
+        sections.push("sharp_comment_zh");
         sections.join(", ")
     }
 }
@@ -672,12 +710,18 @@ pub fn turn_theatre(
         .with(
             keys::NEW_COVENANT,
             match &settlement.new_covenant {
+                // 目标是从签署这一年的读数起算的累计提升：把起点和要到的读数都写出来，
+                // 免得 LLM 拿绝对读数去减累计目标。
                 Some(terms) => format!(
-                    "ApexVC injected {:.0} M$ under a covenant: cumulative habitability {} by \
-                     turn {}, or {:.0} M$ is clawed back",
+                    "ApexVC injected {:.0} M$ under a covenant signed this year: cumulative \
+                     habitability {} by turn {}, counted from this year's reading of {:.1} (so \
+                     habitability has to reach {:.1}; progress so far is 0), or {:.0} M$ is \
+                     clawed back",
                     finance.vc_funding_musd,
                     crate::ledger::signed(terms.target),
                     terms.due_turn,
+                    facts.planet.habitability,
+                    facts.planet.habitability + terms.target,
                     terms.clawback_musd,
                 ),
                 None => keys::NONE.to_owned(),
@@ -702,7 +746,8 @@ pub fn turn_theatre(
         Some(plan) => state
             .with(keys::CRISIS_KIND, crisis_kind_en(plan.kind))
             .with(keys::CRISIS_TRIGGER, crisis_trigger_en(plan.trigger))
-            .with(keys::CRISIS_STAKE_MUSD, number(plan.stake_musd, 0)),
+            .with(keys::CRISIS_STAKE_MUSD, number(plan.stake_musd, 0))
+            .with(keys::CRISIS_STAKE_NOTE, crisis_stake_note_en(plan.kind)),
         None => state.with(keys::CRISIS_KIND, keys::NONE),
     };
     LlmRequest {
@@ -816,12 +861,15 @@ pub fn hearing_eval(ctx: &CrisisContext, defense_en: &str) -> JevRequest {
             &[
                 (
                     CapitalCondition::CompressTimeline.name(),
-                    "a shorter deadline: the defense leaned on a new promise, so hold them to it \
-                     fast",
+                    "a shorter deadline: the defense leaned on a new promise, blame or bare \
+                     reassurance, so hold them to it fast",
                 ),
                 (
                     CapitalCondition::CommercialStrain.name(),
-                    "the next launch must carry the investors' proprietary commercial strain",
+                    "the next launch must carry the investors' proprietary commercial strain: the \
+                     defense owned the mistake or laid out a remediation plan, without leaning \
+                     on a fresh promise and without offering to cut its own costs, so the \
+                     investors take their price in kind",
                 ),
                 (
                     CapitalCondition::Layoffs.name(),
@@ -876,13 +924,21 @@ pub fn ruling_brief_en(ctx: &CrisisContext, ruling: &HearingRuling) -> String {
                 ),
                 None => String::new(),
             };
+            // 固定开销只在裁员真的把它压低了的时候才提：不变也写出来，LLM 会把它说成一项新条件。
+            let burn = if ruling.earth.burn_rate_musd < ctx.earth.burn_rate_musd {
+                format!(
+                    "; staff cuts lower the burn rate from {:.0} to {:.0} M$ per turn",
+                    ctx.earth.burn_rate_musd, ruling.earth.burn_rate_musd
+                )
+            } else {
+                String::new()
+            };
             format!(
                 "concluded: grace {:.0}%; {:.0} M$ is clawed back now and {:.0} M$ stays at \
-                 stake{deadline}{condition}; the burn rate is now {:.0} M$ per turn",
+                 stake{deadline}{condition}{burn}",
                 ruling.multiplier * 100.0,
                 ruling.paid_musd,
                 ruling.remaining_musd,
-                ruling.earth.burn_rate_musd,
             )
         }
         CrisisKind::GovHearing => format!(
@@ -931,22 +987,33 @@ pub fn hearing_reply(
         .with(keys::JEV_PERSUASIVENESS, verdict.persuasiveness.to_string())
         .with(keys::JEV_HONESTY, verdict.honesty.to_string())
         .with(keys::RULING, ruling_brief_en(ctx, ruling))
-        .with(keys::HEARING_CONCLUDED, yes_no(ruling.concluded))
-        .with(keys::FUNDING_MULTIPLIER, number(ruling.multiplier, 2))
-        .with(keys::PAID_MUSD, number(ruling.paid_musd, 0))
-        .with(keys::REMAINING_MUSD, number(ruling.remaining_musd, 0))
-        .with(keys::GRANTED_MUSD, number(ruling.granted_musd, 0))
-        .with(keys::VC_EXIT, yes_no(ruling.vc_exit))
-        .with(
-            keys::GRACE_CONDITION,
-            ruling.condition.map_or(keys::NONE, CapitalCondition::name),
-        )
-        .with(
-            keys::NEW_BURN_RATE_MUSD,
-            number(ruling.earth.burn_rate_musd, 0),
-        );
-    if let Some(terms) = &ruling.covenant {
-        state = state.with(keys::NEW_DUE_TURN, terms.due_turn.to_string());
+        .with(keys::HEARING_CONCLUDED, yes_no(ruling.concluded));
+    // 裁定的数字只在本场了结时给，而且只给这一种质询用得上的那几项：没了结就给出系数，
+    // 或者给听证会一个“已追回 0 M$”，LLM 都会把它当成结果念出来。
+    if ruling.concluded {
+        state = state.with(keys::FUNDING_MULTIPLIER, number(ruling.multiplier, 2));
+        state = match ctx.kind {
+            CrisisKind::VcCovenantReview => state
+                .with(keys::PAID_MUSD, number(ruling.paid_musd, 0))
+                .with(keys::REMAINING_MUSD, number(ruling.remaining_musd, 0))
+                .with(keys::VC_EXIT, yes_no(ruling.vc_exit))
+                .with(
+                    keys::GRACE_CONDITION,
+                    ruling.condition.map_or(keys::NONE, CapitalCondition::name),
+                ),
+            CrisisKind::GovHearing => {
+                state.with(keys::GRANTED_MUSD, number(ruling.granted_musd, 0))
+            }
+        };
+        if matches!(ruling.condition, Some(CapitalCondition::Layoffs)) {
+            state = state.with(
+                keys::NEW_BURN_RATE_MUSD,
+                number(ruling.earth.burn_rate_musd, 0),
+            );
+        }
+        if let Some(terms) = &ruling.covenant {
+            state = state.with(keys::NEW_DUE_TURN, terms.due_turn.to_string());
+        }
     }
     if ctx.kind == CrisisKind::VcCovenantReview {
         // 投资方这一轮倾向附加的条件（Jev 判的）：没了结时，追问把它摆上桌面。

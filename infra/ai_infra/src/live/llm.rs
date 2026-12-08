@@ -5,6 +5,9 @@
 //! - [`ModelTier::Light`] → Haiku，关掉思考（`disabled`）；
 //! - [`ModelTier::Strong`] → Sonnet，关掉思考（Sonnet 用 `between_tools`）。
 //!
+//! 回包写到 `max_tokens` 上限被截断时，按任务的 [`OnTruncation`] 办：要么算失败，要么把已经写出来的
+//! 部分补全成合法 JSON 再交出去（见 [`close_truncated_json`]），能不能用由调用方的草稿解析和自检决定。
+//!
 //! 协议逻辑与 Jev 端口各写一份，只共用 [`super::http`] 的客户端。
 
 use std::time::Duration;
@@ -12,7 +15,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::http;
-use crate::ports::{AiError, LlmGenerator, LlmRequest, LlmTask, ModelTier};
+use crate::ports::{AiError, LlmGenerator, LlmRequest, LlmTask, ModelTier, OnTruncation};
 
 /// Claude Messages API 端点（官方主机，绝不走 `ANTHROPIC_BASE_URL`，那是 Claude Code 自己的）。
 pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com/v1/messages";
@@ -125,23 +128,18 @@ impl LiveLlm {
 
 impl<T: LlmTask> LlmGenerator<T> for LiveLlm {
     fn generate(&self, request: &LlmRequest<T>) -> Result<String, AiError> {
-        let json = self.post(&self.build_body(request))?;
+        let reply = self.post(&self.build_body(request))?;
+        let stop_reason = reply.get("stop_reason").and_then(Value::as_str);
 
         // 安全分类器可能拒答：stop_reason == "refusal"。单独报成 `Refused`，让上层的兜底
         // 生成器据此换模型重试（见 `super::FallbackLlm`）。
-        if json.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
+        if stop_reason == Some("refusal") {
             return Err(AiError::Refused(
                 "Claude 安全分类器拒答了这次请求".to_owned(),
             ));
         }
-        // 写到 max_tokens 被截断的 JSON 解析不了：单独报出来，免得被当成“格式不对”。
-        if json.get("stop_reason").and_then(Value::as_str) == Some("max_tokens") {
-            return Err(AiError::InvalidResponse(
-                "LLM 输出写到 max_tokens 上限被截断".to_owned(),
-            ));
-        }
         // output_config.format 保证第一个文本块就是符合 schema 的 JSON 文本。
-        let text = json
+        let text = reply
             .get("content")
             .and_then(Value::as_array)
             .and_then(|blocks| {
@@ -150,10 +148,65 @@ impl<T: LlmTask> LlmGenerator<T> for LiveLlm {
                     .find(|block| block.get("type").and_then(Value::as_str) == Some("text"))
             })
             .and_then(|block| block.get("text"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| AiError::InvalidResponse("LLM 回包里没有文本块".to_owned()))?;
-        Ok(text.to_owned())
+            .and_then(Value::as_str);
+        // 写到 max_tokens 被截断的 JSON 解析不了：单独报出来，免得被当成“格式不对”。
+        let truncated =
+            || AiError::InvalidResponse("LLM 输出写到 max_tokens 上限被截断".to_owned());
+        match (text, stop_reason) {
+            // 被截断多半是模型在最后一个字符串里收不住，一句接一句地写到写满，前面的字段都是完整的。
+            // 任务说了能用，就把写了一半的 JSON 补全交出去，不白扔这次调用。
+            (Some(text), Some("max_tokens")) => match request.task.profile().on_truncation {
+                OnTruncation::KeepWritten => Ok(close_truncated_json(text)),
+                OnTruncation::Fail => Err(truncated()),
+            },
+            (Some(text), _) => Ok(text.to_owned()),
+            (None, Some("max_tokens")) => Err(truncated()),
+            (None, _) => Err(AiError::InvalidResponse("LLM 回包里没有文本块".to_owned())),
+        }
     }
+}
+
+/// 把写到一半被截断的 JSON 文本补全：收住没写完的字符串，再按嵌套顺序补上右括号。
+///
+/// 只管“截在某个字符串中间”这一种（实际遇到的就是这种）。截在别处（键名之后、逗号之后、
+/// 转义序列中间）补出来的仍然不是合法 JSON，调用方解析失败，照旧按没有产出处理。
+fn close_truncated_json(partial: &str) -> String {
+    let mut closers = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for c in partial.chars() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => in_string = true,
+            '{' => closers.push('}'),
+            '[' => closers.push(']'),
+            '}' | ']' => {
+                closers.pop();
+            }
+            _ => {}
+        }
+    }
+    let mut closed = partial.to_owned();
+    if in_string {
+        // 截在反斜杠后面：那个没写完的转义符不要了。
+        if escaped {
+            closed.pop();
+        }
+        closed.push('"');
+    }
+    while let Some(closer) = closers.pop() {
+        closed.push(closer);
+    }
+    closed
 }
 
 /// 系统提示词 = 任务指令 + state（JSON 对象）。两家 LLM（主、兜底）看到的是同一份。

@@ -582,6 +582,15 @@ fn year_news_block(report: &TurnReport, style: Style) -> Vec<String> {
     for headline in &outcome.headlines_zh {
         lines.extend(wrapped(" ", "   ", headline));
     }
+    if outcome.headlines_zh.is_empty() {
+        // 地球一侧的 AI 这一年没有产出（调用失败后在模块内部降级）：账照常结，这里写明白，
+        // 免得看起来像是漏画了。
+        lines.extend(wrapped(
+            " ",
+            "   ",
+            "（这一年的新闻没有写出来：地球一侧的 AI 没有产出，账目照常结算）",
+        ));
+    }
     if let Some(mail) = &outcome.scientist_feedback_zh {
         lines.extend(wrapped(" 邮件 ", "      ", mail));
     }
