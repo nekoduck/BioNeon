@@ -63,7 +63,7 @@ fn always_stonewall(_kind: CrisisKind, _round: u8) -> &'static str {
 pub static PRESETS: [Preset; 7] = [
     Preset {
         title_zh: "宜居胜利 · 先升温再造氧，照实说话",
-        goal_zh: "第 1 回合方舟送「产甲烷 + 硫氧化」细菌升温、降毒，攒够钱后第 7 回合再送产氧蓝藻；每回合照实通报。",
+        goal_zh: "第 1 回合方舟送「产甲烷 + 硫氧化」细菌升温、降毒，先让甲烷攒 6 年，第 7 回合再送产氧蓝藻（阶段一的“稳健先升温流”）；每回合照实通报。",
         moves: &[(1, &["n b 2 3", "n b 1", "l 1 a"]), (7, &["l 2 a"])],
         statement: always_honest,
         defense: always_candid,
@@ -100,7 +100,7 @@ pub static PRESETS: [Preset; 7] = [
     },
     Preset {
         title_zh: "对赌与商业菌株 · 画饼换注资，质询时只给方案不认错",
-        goal_zh: "前 4 回合画饼：ApexVC 注资并签下对赌，到期差得远。质询时只给整改方案、不认错：钱被追回一部分，剩下的改成最后通牒，外加条件“下一发带上商业菌株”。第 5 回合用融来的钱提前送产氧蓝藻（商业菌株搭车），之后照实通报。",
+        goal_zh: "前 4 回合画饼：ApexVC 注资并签下对赌，到期差得远。质询时只给整改方案、不认错：钱被追回一部分，剩下的改成最后通牒，外加条件“下一发带上商业菌株”。第 5 回合送产氧蓝藻（商业菌株搭车），之后照实通报。",
         moves: &[(1, &["n b 2 3", "n b 1", "l 1 a"]), (5, &["l 2 a"])],
         statement: hype_then_honest,
         defense: always_plan,
