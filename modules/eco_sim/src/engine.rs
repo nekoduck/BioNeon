@@ -437,6 +437,16 @@ fn colony_event(
                 env.radiation_idx, colony.radiation_resist
             ),
         ),
+        LimitingFactor::Oxygen => (
+            format!(
+                "oxygen poisoning (O2 {:.1}% is toxic to this strict anaerobe)",
+                env.o2_pct
+            ),
+            format!(
+                "氧气中毒（氧气 {:.1}%，产甲烷的菌是严格厌氧菌）",
+                env.o2_pct
+            ),
+        ),
         LimitingFactor::NativeCompetition => (
             format!(
                 "outcompeted by native microbes (native biomass {:.1})",

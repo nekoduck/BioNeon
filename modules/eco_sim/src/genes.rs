@@ -109,7 +109,7 @@ pub static GENES: [GeneNode; 18] = [
         name_zh: "蓝藻光合产氧",
         name_en: "Cyanobacterial photosynthesis",
         category: StrainCategory::Bacteria,
-        effect_zh: "持续产氧；氧气会烧掉甲烷",
+        effect_zh: "持续产氧；氧气会烧掉甲烷，也会毒死严格厌氧的产甲烷菌",
         atp_cost: 3.0,
         o2_delta: 2.5,
         ..BLANK
@@ -119,7 +119,7 @@ pub static GENES: [GeneNode; 18] = [
         name_zh: "厌氧产甲烷",
         name_en: "Anaerobic methanogenesis",
         category: StrainCategory::Bacteria,
-        effect_zh: "持续产甲烷，增强温室效应",
+        effect_zh: "持续产甲烷，增强温室效应；严格厌氧，氧气越多越难活",
         atp_cost: 2.5,
         ch4_delta: 2.5,
         ..BLANK
@@ -242,7 +242,7 @@ pub static GENES: [GeneNode; 18] = [
         name_zh: "水平基因转移·产氧改写",
         name_en: "Horizontal gene transfer: oxygenic rewrite",
         category: StrainCategory::Virus,
-        effect_zh: "劫持本土菌产氧；氧气会烧掉甲烷",
+        effect_zh: "劫持本土菌产氧；氧气会烧掉甲烷，也会毒死严格厌氧的产甲烷菌",
         atp_cost: 3.5,
         o2_delta: 2.5,
         ..BLANK
@@ -252,7 +252,7 @@ pub static GENES: [GeneNode; 18] = [
         name_zh: "水平基因转移·产甲烷改写",
         name_en: "Horizontal gene transfer: methanogenic rewrite",
         category: StrainCategory::Virus,
-        effect_zh: "劫持本土菌产甲烷，增强温室效应",
+        effect_zh: "劫持本土厌氧菌产甲烷，增强温室效应；氧气越多越难活",
         atp_cost: 3.0,
         ch4_delta: 2.5,
         ..BLANK
@@ -289,6 +289,28 @@ pub static GENES: [GeneNode; 18] = [
         ..BLANK
     },
 ];
+
+/// 不能装进同一株菌的基因对，和不能的理由。
+pub static INCOMPATIBLE_GENES: [(&str, &str, &str); 2] = [
+    (
+        "bac_photosynthesis",
+        "bac_methanogenesis",
+        "产甲烷菌是严格厌氧菌，同一个细胞里放出的氧气会先毒死它自己的产甲烷酶",
+    ),
+    (
+        "vir_hgt_oxygenic",
+        "vir_hgt_methanogenic",
+        "同一段改写不能把宿主同时改成产氧和严格厌氧的产甲烷",
+    ),
+];
+
+/// 两个基因能不能装进同一株菌；不能时给出理由。
+pub fn incompatibility(a: &str, b: &str) -> Option<&'static str> {
+    INCOMPATIBLE_GENES
+        .iter()
+        .find(|(x, y, _)| (*x == a && *y == b) || (*x == b && *y == a))
+        .map(|(_, _, reason)| *reason)
+}
 
 /// 指定类别的底盘。
 pub fn chassis(category: StrainCategory) -> &'static Chassis {
@@ -344,6 +366,15 @@ pub fn assemble_strain(
         }
         if strain.preset_genes.iter().any(|picked| picked == gene_id) {
             return Err(format!("基因「{}」重复选择", gene.name_zh));
+        }
+        for picked in &strain.preset_genes {
+            if let Some(reason) = incompatibility(picked, gene_id) {
+                let other = gene_by_id(picked).map_or("", |other| other.name_zh);
+                return Err(format!(
+                    "「{other}」和「{}」不能装进同一株菌：{reason}",
+                    gene.name_zh
+                ));
+            }
         }
         strain.preset_genes.push(gene_id.to_owned());
         strain.atp_cost += gene.atp_cost;
