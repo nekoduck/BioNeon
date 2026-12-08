@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 
 use super::http;
 use super::llm::system_prompt;
-use crate::ports::{AiError, LlmGenerator, LlmRequest, LlmTask};
+use crate::ports::{AiError, LlmGenerator, LlmRequest, LlmTask, Usage};
 
 /// DeepSeek Chat Completions 端点（官方主机）。
 pub const DEFAULT_BASE_URL: &str = "https://api.deepseek.com/chat/completions";
@@ -132,29 +132,59 @@ impl LiveDeepSeek {
 
 impl<T: LlmTask> LlmGenerator<T> for LiveDeepSeek {
     fn generate(&self, request: &LlmRequest<T>) -> Result<String, AiError> {
-        let json = self.post(&self.build_body(request))?;
-        let choice = json
-            .get("choices")
-            .and_then(Value::as_array)
-            .and_then(|choices| choices.first())
-            .ok_or_else(|| AiError::InvalidResponse("兜底 LLM 回包里没有 choices".to_owned()))?;
-        // 被预算截断（推理吃太多）时正文可能是半截 JSON，照常交给 drafts 解析去判不合约定。
-        let text = choice
-            .get("message")
-            .and_then(|message| message.get("content"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| AiError::InvalidResponse("兜底 LLM 回包里没有正文".to_owned()))?;
-        if text.trim().is_empty() {
-            let reason = choice
-                .get("finish_reason")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown");
-            return Err(AiError::InvalidResponse(format!(
-                "兜底 LLM 返回空正文（finish_reason={reason}）"
-            )));
-        }
-        Ok(text.to_owned())
+        self.generate_metered(request).0
     }
+
+    fn generate_metered(
+        &self,
+        request: &LlmRequest<T>,
+    ) -> (Result<String, AiError>, Option<Usage>) {
+        match self.post(&self.build_body(request)) {
+            Ok(json) => (read_reply(&json), usage(&json)),
+            Err(error) => (Err(error), None),
+        }
+    }
+}
+
+/// 回包里的用量（OpenAI 兼容格式）。没有可靠的价目来源，成本记为未知。
+fn usage(json: &Value) -> Option<Usage> {
+    let usage = json.get("usage")?;
+    let tokens = |field: &str| usage.get(field).and_then(Value::as_u64).unwrap_or(0);
+    Some(Usage {
+        model: json
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
+        input_tokens: tokens("prompt_tokens"),
+        output_tokens: tokens("completion_tokens"),
+        cost_usd: None,
+    })
+}
+
+/// 从回包里取出 JSON 正文，或者说明为什么取不出来。
+fn read_reply(json: &Value) -> Result<String, AiError> {
+    let choice = json
+        .get("choices")
+        .and_then(Value::as_array)
+        .and_then(|choices| choices.first())
+        .ok_or_else(|| AiError::InvalidResponse("兜底 LLM 回包里没有 choices".to_owned()))?;
+    // 被预算截断（推理吃太多）时正文可能是半截 JSON，照常交给 drafts 解析去判不合约定。
+    let text = choice
+        .get("message")
+        .and_then(|message| message.get("content"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| AiError::InvalidResponse("兜底 LLM 回包里没有正文".to_owned()))?;
+    if text.trim().is_empty() {
+        let reason = choice
+            .get("finish_reason")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        return Err(AiError::InvalidResponse(format!(
+            "兜底 LLM 返回空正文（finish_reason={reason}）"
+        )));
+    }
+    Ok(text.to_owned())
 }
 
 /// 指数退避：第 n 次重试前等 n × 500 毫秒。

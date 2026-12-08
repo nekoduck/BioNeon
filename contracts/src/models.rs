@@ -618,6 +618,32 @@ pub struct HearingExchange {
     pub result: HearingRoundResult,
 }
 
+/// 一次 AI 调用的记录：哪一年、哪个模块的哪一步、谁答的、花了多久、用了多少 token 和钱。
+///
+/// 编排器每调完一次 AI 模块，就把模块这次发出的调用逐条记成这个。只用来统计延迟与成本、
+/// 排查降级，不参与任何结算。硬编码装配不发 AI 请求，没有这种记录。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AiCallRecord {
+    pub turn: u32,
+    pub module: SourceModule,
+    /// 编排器的哪一步发出的：`customize_strain`、`evaluate_mutation`、`settle_turn`、
+    /// `crisis_hearing`、`prune_memories`。
+    pub step: String,
+    /// 调的是什么：`jev`（一次 Fan-Out）或 LLM 任务名（如 `invent_mutation`）。
+    pub task: String,
+    /// 谁答的：`Jev`、`Claude`、`DeepSeek（兜底）`。
+    pub provider: String,
+    /// 服务方回包里报的模型名；请求没到服务方（网络失败）时为空串。
+    pub model: String,
+    /// 失败的原因；成功时为 `None`。失败的调用由模块自己降级，这里只是记下来。
+    pub error_zh: Option<String>,
+    pub latency_ms: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// 美元成本；不知道这家价目（Jev、DeepSeek）时为 `None`，只看 token。
+    pub cost_usd: Option<f64>,
+}
+
 /// 一个回合的完整战报：五步时序各自的产出，按原样保存，回放时原样重放。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TurnReport {

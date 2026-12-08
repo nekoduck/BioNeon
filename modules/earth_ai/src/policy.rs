@@ -17,6 +17,9 @@ pub const GOV_GRANT_THRESHOLD: f64 = 0.5;
 pub const TEAM_CONFLICT_THRESHOLD: f64 = 0.6;
 /// 记忆裁剪：留存概率超过它的事件进入核心记忆。
 pub const MEMORY_KEEP_THRESHOLD: f64 = 0.5;
+/// 这一年的事件，记忆权重到这条线才写进 state（冰球、解冻、越过胜利线、突变、灭绝、商业菌株
+/// 搭车都在线上；发射、着陆、大气读数这些日常记录不在）。
+pub const THIS_YEAR_EVENT_WEIGHT: f64 = 0.5;
 
 // ───────────────────────── 事实归类的线 ─────────────────────────
 //

@@ -316,14 +316,59 @@ impl fmt::Display for AiError {
 
 impl std::error::Error for AiError {}
 
+/// 一次 AI 调用的用量：服务方回包里报的模型与 token 数；知道这家价目时附上折算的美元成本。
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Usage {
+    /// 服务方回包里报的模型名（如 `claude-haiku-5-5`、`jev-1.14.0`）。
+    pub model: String,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    /// 按价目表折算的美元成本。不知道这家价目时为 `None`，只记 token。
+    pub cost_usd: Option<f64>,
+}
+
+impl Usage {
+    /// 两次调用的用量相加（兜底重试用）。模型名取后一次的；有一边成本未知，总成本就未知。
+    pub fn sum(first: Option<Usage>, second: Option<Usage>) -> Option<Usage> {
+        match (first, second) {
+            (Some(first), Some(second)) => Some(Usage {
+                model: second.model,
+                input_tokens: first.input_tokens + second.input_tokens,
+                output_tokens: first.output_tokens + second.output_tokens,
+                cost_usd: first.cost_usd.zip(second.cost_usd).map(|(a, b)| a + b),
+            }),
+            (first, None) => first,
+            (None, second) => second,
+        }
+    }
+}
+
 /// Jev：非自回归判别式模型，只判断、不生成文本、不做数学。
 pub trait JevJudge: Send + Sync {
     /// 单次 Fan-Out：一次调用并行回答 `request.questions` 里的全部问题。
     fn fan_out(&self, request: &JevRequest) -> Result<JevResponse, AiError>;
+
+    /// 同 [`JevJudge::fan_out`]，并带回这次调用的用量（失败的调用只要服务方回了包，也有用量）。
+    /// 默认实现不知道用量（剧本后端就是这样），真实客户端覆盖它。
+    fn fan_out_metered(
+        &self,
+        request: &JevRequest,
+    ) -> (Result<JevResponse, AiError>, Option<Usage>) {
+        (self.fan_out(request), None)
+    }
 }
 
 /// LLM：只在流水线需要创造内容时按需调用。
 pub trait LlmGenerator<T: LlmTask>: Send + Sync {
     /// 按任务生成结构化输出，返回 JSON 文本。
     fn generate(&self, request: &LlmRequest<T>) -> Result<String, AiError>;
+
+    /// 同 [`LlmGenerator::generate`]，并带回这次调用的用量（拒答、截断的调用也计费，也有用量）。
+    /// 默认实现不知道用量（剧本后端就是这样），真实客户端覆盖它。
+    fn generate_metered(
+        &self,
+        request: &LlmRequest<T>,
+    ) -> (Result<String, AiError>, Option<Usage>) {
+        (self.generate(request), None)
+    }
 }

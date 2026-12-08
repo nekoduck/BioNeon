@@ -21,8 +21,9 @@ use std::process::{Command, Stdio};
 use std::time::Instant;
 
 use contracts::{
-    CommandRejection, GamePhase, GameView, HABITABILITY_WIN_THRESHOLD, ITurnOrchestrator,
-    MVP_TOTAL_TURNS, PayloadTier, StrainCategory, StrainDesign, SynthesisOutcome, TurnReport,
+    AiCallRecord, CommandRejection, GamePhase, GameView, HABITABILITY_WIN_THRESHOLD,
+    ITurnOrchestrator, MVP_TOTAL_TURNS, PayloadTier, StrainCategory, StrainDesign,
+    SynthesisOutcome, TurnReport,
 };
 use orchestrator::TurnOrchestrator;
 
@@ -174,6 +175,7 @@ impl App {
             "h" => self.table(),
             "b" => self.replay(rest),
             "m" => self.memories(),
+            "a" => self.ai_ledger(),
             "i" => self.samples(),
             "save" => self.save(rest),
             "load" => self.load(rest),
@@ -433,6 +435,7 @@ impl App {
             }
         };
         let started = Instant::now();
+        let calls_before = self.game.ai_calls().len();
         let record = match self.game.customize_strain(&design_id, &idea) {
             Ok(record) => record,
             Err(rejection) => {
@@ -487,7 +490,7 @@ impl App {
                 );
             }
         }
-        self.timing(started);
+        self.timing(started, calls_before);
     }
 
     /// `l <图纸#> [p|a] [发数]`
@@ -548,10 +551,11 @@ impl App {
             }
         };
         let started = Instant::now();
+        let calls_before = self.game.ai_calls().len();
         match self.game.execute_turn(&statement) {
             Ok(_) => {
                 self.show_screen();
-                self.timing(started);
+                self.timing(started, calls_before);
             }
             Err(rejection) => Self::reject(&rejection),
         }
@@ -567,20 +571,62 @@ impl App {
             }
         };
         let started = Instant::now();
+        let calls_before = self.game.ai_calls().len();
         match self.game.answer_crisis(&defense) {
             Ok(_) => {
                 self.show_screen();
-                self.timing(started);
+                self.timing(started, calls_before);
             }
             Err(rejection) => Self::reject(&rejection),
         }
     }
 
-    /// 真实 AI 后端下每一步都报耗时；硬编码装配只在调试明细里报。
-    fn timing(&self, started: Instant) {
+    /// 真实 AI 后端下每一步都报耗时和这一步的 AI 用量；硬编码装配只在调试明细里报耗时。
+    /// 真实 AI 后端下一局结束时，再报一遍整局的 AI 总账。
+    fn timing(&self, started: Instant, calls_before: usize) {
         if self.live || self.style.verbose {
             println!("（这一步耗时 {:.3} 秒）", started.elapsed().as_secs_f64());
         }
+        if !self.live {
+            return;
+        }
+        let calls = self.game.ai_calls();
+        let step_calls = &calls[calls_before.min(calls.len())..];
+        if !step_calls.is_empty() {
+            println!("（{}）", ai_summary(step_calls));
+            if self.style.verbose {
+                for call in step_calls {
+                    println!("  {}", ai_call_line(call));
+                }
+            }
+        }
+        if self.game.view().ending.is_some() {
+            self.ai_ledger();
+        }
+    }
+
+    /// `a`：这一局的 AI 调用总账，逐回合一行。
+    fn ai_ledger(&self) {
+        let calls = self.game.ai_calls();
+        if calls.is_empty() {
+            println!(
+                "AI 调用总账：还没有记录（硬编码装配不发 AI 请求，不记；真实装配从第一次调用开始记）。"
+            );
+            return;
+        }
+        println!("AI 调用总账（逐回合）：");
+        let last_turn = calls.iter().map(|call| call.turn).max().unwrap_or(0);
+        for turn in 1..=last_turn {
+            let turn_calls: Vec<AiCallRecord> = calls
+                .iter()
+                .filter(|call| call.turn == turn)
+                .cloned()
+                .collect();
+            if !turn_calls.is_empty() {
+                println!("  第 {turn:>2} 回合 · {}", ai_summary(&turn_calls));
+            }
+        }
+        println!("  整局     · {}", ai_summary(&calls));
     }
 
     fn memories(&self) {
@@ -884,6 +930,9 @@ impl App {
         );
         println!("  d <辩护>                   回应质询 / 听证会（1~2 轮）；d #n 用示例辩护");
         println!("  m                          核心记忆");
+        println!(
+            "  a                          AI 调用总账：逐回合的调用次数、等待时间、token 和成本"
+        );
         println!("其它");
         println!("  s / h                      重画双屏 / 逐回合数据表");
         println!("  b <回合> / b all           战报回放");
@@ -907,6 +956,56 @@ impl App {
         println!("  · 发言是在本回合的数据出来之前定的口径；说了什么、数据怎样，结算时一起算账。");
         println!("  · 每 3 回合做一次记忆归档：留下来的大事会被媒体和资方翻旧账。");
     }
+}
+
+/// 一批 AI 调用的小结：几次、等了多久、多少 token、多少钱。
+fn ai_summary(calls: &[AiCallRecord]) -> String {
+    let jev = calls.iter().filter(|call| call.task == "jev").count();
+    let failed = calls.iter().filter(|call| call.error_zh.is_some()).count();
+    let total_ms: u64 = calls.iter().map(|call| call.latency_ms).sum();
+    let slowest_ms = calls.iter().map(|call| call.latency_ms).max().unwrap_or(0);
+    let input: u64 = calls.iter().map(|call| call.input_tokens).sum();
+    let output: u64 = calls.iter().map(|call| call.output_tokens).sum();
+    let priced: f64 = calls.iter().filter_map(|call| call.cost_usd).sum();
+    let unpriced = calls.iter().filter(|call| call.cost_usd.is_none()).count();
+    let mut summary = format!(
+        "AI 调用 {} 次（Jev {jev} / LLM {}），串行合计 {:.1} 秒，最慢一次 {:.1} 秒；token 入 {input} / 出 {output}；计价 ${priced:.4}",
+        calls.len(),
+        calls.len() - jev,
+        total_ms as f64 / 1000.0,
+        slowest_ms as f64 / 1000.0,
+    );
+    if unpriced > 0 {
+        summary.push_str(&format!(
+            "，另 {unpriced} 次没有价目（Jev / DeepSeek 只记 token）"
+        ));
+    }
+    if failed > 0 {
+        summary.push_str(&format!("；失败 {failed} 次"));
+    }
+    summary
+}
+
+/// 一次 AI 调用的明细行（调试明细里看）。
+fn ai_call_line(call: &AiCallRecord) -> String {
+    let cost = call
+        .cost_usd
+        .map_or_else(|| "无价目".to_owned(), |cost| format!("${cost:.5}"));
+    let mut line = format!(
+        "· {} {} [{}] {} {}：{:.1} 秒，token {}/{}，{cost}",
+        labels::module_zh(call.module),
+        call.step,
+        call.provider,
+        call.task,
+        call.model,
+        call.latency_ms as f64 / 1000.0,
+        call.input_tokens,
+        call.output_tokens,
+    );
+    if let Some(error) = &call.error_zh {
+        line.push_str(&format!("；失败：{error}"));
+    }
+    line
 }
 
 /// 终端有多少列。输出不是终端，或者问不到（没有 `stty`），返回 `None`，按够宽处理。

@@ -171,11 +171,12 @@ impl IEarthAIEngine for EarthAiEngine {
         planet: &PlanetSnapshot,
         planet_delta: &PlanetDelta,
         pr_statement_zh: &str,
+        year_events: &[WorldEvent],
         pinned_memories: &[String],
     ) -> TurnEarthOutcome {
-        // 0. Code 先算事实：这一年变了多少、现在是多少、承诺到没到期（到期的对照读数判好）、
-        //    对赌进度如何。
-        let facts = TurnFacts::compute(earth, planet, planet_delta, pinned_memories);
+        // 0. Code 先算事实：这一年变了多少、现在是多少、出了什么大事、承诺到没到期
+        //    （到期的对照读数判好）、对赌进度如何。
+        let facts = TurnFacts::compute(earth, planet, planet_delta, year_events, pinned_memories);
         let statement_zh = pr_statement_zh.trim();
         let held_press_conference = !statement_zh.is_empty();
 
@@ -544,7 +545,7 @@ fn crisis_context(
         opening_zh,
         facts_en,
         earth: settlement.earth.clone(),
-        pinned_memories: facts.memories.clone(),
+        pinned_memories: facts.memories_with_this_year(),
     }
 }
 

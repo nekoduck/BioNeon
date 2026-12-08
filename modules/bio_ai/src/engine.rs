@@ -279,9 +279,10 @@ impl IBioAIEngine for BioAiEngine {
         planet_ctx: &PlanetSnapshot,
         delta: &PlanetDelta,
         active_strains: &[StrainSpec],
+        turn_events: &[WorldEvent],
     ) -> Option<MutationEvent> {
-        // 1. Code 先算事实。没有活着的工程菌就没有可突变的对象，不必问 Jev。
-        let facts = PressureFacts::compute(planet_ctx, delta, active_strains);
+        // 1. Code 先算事实（死因照阶段一的事件取）。没有活着的工程菌就没有可突变的对象，不必问 Jev。
+        let facts = PressureFacts::compute(planet_ctx, delta, active_strains, turn_events);
         facts.living().next()?;
 
         // 2. 混合触发的“先算”：明显平静由 Code 直接压制，连 Jev 都不调。

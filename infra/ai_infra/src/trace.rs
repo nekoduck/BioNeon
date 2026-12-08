@@ -6,7 +6,9 @@
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use crate::ports::{AiError, JevJudge, JevRequest, JevResponse, LlmGenerator, LlmRequest, LlmTask};
+use crate::ports::{
+    AiError, JevJudge, JevRequest, JevResponse, LlmGenerator, LlmRequest, LlmTask, Usage,
+};
 
 /// 一次 AI 调用。
 #[derive(Debug, Clone, PartialEq)]
@@ -15,6 +17,8 @@ pub enum AiCall<T: LlmTask> {
         request: JevRequest,
         outcome: Result<JevResponse, AiError>,
         elapsed: Duration,
+        /// 服务方报的用量；剧本后端没有。
+        usage: Option<Usage>,
     },
     Llm {
         /// 哪个生成器做的这次调用（如 "Claude"、"DeepSeek（兜底）"、"剧本"）。
@@ -23,6 +27,8 @@ pub enum AiCall<T: LlmTask> {
         /// 成功时是 LLM 返回的 JSON 文本。
         outcome: Result<String, AiError>,
         elapsed: Duration,
+        /// 服务方报的用量；剧本后端没有。
+        usage: Option<Usage>,
     },
 }
 
@@ -30,6 +36,20 @@ impl<T: LlmTask> AiCall<T> {
     pub fn elapsed(&self) -> Duration {
         match self {
             Self::Jev { elapsed, .. } | Self::Llm { elapsed, .. } => *elapsed,
+        }
+    }
+
+    pub fn usage(&self) -> Option<&Usage> {
+        match self {
+            Self::Jev { usage, .. } | Self::Llm { usage, .. } => usage.as_ref(),
+        }
+    }
+
+    /// 这次调用失败的原因；成功时为 `None`。
+    pub fn error(&self) -> Option<&AiError> {
+        match self {
+            Self::Jev { outcome, .. } => outcome.as_ref().err(),
+            Self::Llm { outcome, .. } => outcome.as_ref().err(),
         }
     }
 }
@@ -101,14 +121,22 @@ impl<T: LlmTask> TracedJev<T> {
 
 impl<T: LlmTask> JevJudge for TracedJev<T> {
     fn fan_out(&self, request: &JevRequest) -> Result<JevResponse, AiError> {
+        self.fan_out_metered(request).0
+    }
+
+    fn fan_out_metered(
+        &self,
+        request: &JevRequest,
+    ) -> (Result<JevResponse, AiError>, Option<Usage>) {
         let started = Instant::now();
-        let outcome = self.inner.fan_out(request);
+        let (outcome, usage) = self.inner.fan_out_metered(request);
         self.log.push(AiCall::Jev {
             request: request.clone(),
             outcome: outcome.clone(),
             elapsed: started.elapsed(),
+            usage: usage.clone(),
         });
-        outcome
+        (outcome, usage)
     }
 }
 
@@ -135,14 +163,22 @@ impl<T: LlmTask> TracedLlm<T> {
 
 impl<T: LlmTask> LlmGenerator<T> for TracedLlm<T> {
     fn generate(&self, request: &LlmRequest<T>) -> Result<String, AiError> {
+        self.generate_metered(request).0
+    }
+
+    fn generate_metered(
+        &self,
+        request: &LlmRequest<T>,
+    ) -> (Result<String, AiError>, Option<Usage>) {
         let started = Instant::now();
-        let outcome = self.inner.generate(request);
+        let (outcome, usage) = self.inner.generate_metered(request);
         self.log.push(AiCall::Llm {
             source: self.source.clone(),
             request: request.clone(),
             outcome: outcome.clone(),
             elapsed: started.elapsed(),
+            usage: usage.clone(),
         });
-        outcome
+        (outcome, usage)
     }
 }

@@ -2,7 +2,10 @@
 //!
 //! Jev 不做数学。涨跌幅、死亡比例、谁跌得最惨、谁是产氧主力，都在这里算好写进英文 state。
 
-use contracts::{MutationDirection, PlanetDelta, PlanetSnapshot, StrainCategory, StrainSpec};
+use contracts::{
+    MutationDirection, PlanetDelta, PlanetSnapshot, SourceModule, StrainCategory, StrainSpec,
+    WorldEvent,
+};
 
 use crate::policy;
 use crate::ports::AiState;
@@ -95,6 +98,25 @@ impl Crisis {
     }
 }
 
+/// 阶段一这一年给某株菌写下的死因：它的“菌量下降 / 灭绝”事件里冒号后面那一段。
+///
+/// 事件原文形如 `Strain 'name' (strain-1) declined from 83.3 to 67.7: cold (mean temperature
+/// -62.1 C is below its minimum -60.0 C).`，按括号里的菌株 ID 认。
+pub fn decline_cause_en(turn_events: &[WorldEvent], strain_id: &str) -> Option<String> {
+    let tag = format!("({strain_id})");
+    turn_events
+        .iter()
+        .filter(|event| event.source_module == SourceModule::EcoSim)
+        .find_map(|event| {
+            let (_, rest) = event.fact_en.split_once(&tag)?;
+            if !(rest.contains("declined from") || rest.contains("went extinct")) {
+                return None;
+            }
+            let (_, cause) = rest.split_once(": ")?;
+            Some(cause.trim().trim_end_matches('.').to_owned())
+        })
+}
+
 /// 相对变化（%）；原值为 0 时记 0。
 fn change_pct(before: f64, after: f64) -> f64 {
     if before > 0.0 {
@@ -121,6 +143,8 @@ pub struct StrainFact {
     pub before: f64,
     /// 本回合结算后的生物量；0 即灭绝。
     pub after: f64,
+    /// 阶段一写下的这一年的死因（菌量下降或灭绝时才有），原样取自它的事件。
+    pub decline_cause_en: Option<String>,
     /// 菌株当前全部数值的英文简述（与基因魔改时的基础菌株简述同一种写法），
     /// 给 LLM 做突变补丁的量级参照。
     pub traits_en: String,
@@ -183,10 +207,13 @@ pub struct PressureFacts {
 
 impl PressureFacts {
     /// 从快照、变化量和在轨菌株算出事实。菌株在变化量里没有记录时，按生物量没变处理。
+    ///
+    /// 菌株的死因不在这里算：照 `turn_events` 里阶段一写下的原话取。
     pub fn compute(
         planet: &PlanetSnapshot,
         delta: &PlanetDelta,
         active_strains: &[StrainSpec],
+        turn_events: &[WorldEvent],
     ) -> Self {
         let strains: Vec<StrainFact> = active_strains
             .iter()
@@ -209,6 +236,7 @@ impl PressureFacts {
                     temp_max: strain.temp_max,
                     before,
                     after,
+                    decline_cause_en: decline_cause_en(turn_events, &strain.id),
                     traits_en: prompts::strain_brief_en(strain),
                 }
             })
@@ -277,28 +305,12 @@ impl PressureFacts {
         }
     }
 
-    /// 工程菌在减少时，Code 自己算得出来的死因：这一年开头的气温超出了跌得最惨那株菌的耐温区间。
-    ///
-    /// 仿真按年初的气温结算冻死和热死，所以这里用的也是年初的气温（现在的气温减去这一年的变化）。
-    /// 别的死因（饿死、被捕食）从快照里算不出来，返回 `None`。
+    /// 跌得最惨那株菌这一年的死因：阶段一在它的事件里写下的原话（冻死、热死、饿死、辐射、
+    /// 被本土菌挤占、宿主不足）。阶段一没有写（下降不到报告线）时为 `None`。
     pub fn die_off_cause_en(&self) -> Option<String> {
         let fact = self.most_declined()?;
-        let start_temp_c = self.temp_c - self.temp_change_c;
-        if start_temp_c < fact.temp_min {
-            Some(format!(
-                "cold: the year began at {start_temp_c:.1} C, below the {:.1} C tolerance floor \
-                 of {}, and its cells froze to death",
-                fact.temp_min, fact.id,
-            ))
-        } else if start_temp_c > fact.temp_max {
-            Some(format!(
-                "heat: the year began at {start_temp_c:.1} C, above the {:.1} C tolerance ceiling \
-                 of {}, and its cells died of heat",
-                fact.temp_max, fact.id,
-            ))
-        } else {
-            None
-        }
+        let cause = fact.decline_cause_en.as_deref()?;
+        Some(format!("{} is dying of {cause}", fact.id))
     }
 
     /// 给 LLM 看的叙事落点：Code 的危机裁定，算得出死因时把死因一并写上。

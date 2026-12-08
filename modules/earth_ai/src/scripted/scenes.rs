@@ -33,8 +33,8 @@ pub use crate::facts::{ExpectationLevel as Band, YearTrend as Scene};
 
 /// 冰球这件事在这一年的动静。
 ///
-/// `eco_sim` 把“冻成冰球 / 冰球解冻”记成里程碑事件，总装时编排器把当年的大事连同核心记忆
-/// 一起传进来。剧本只认这两句事实，不拿气温去猜冰球线在哪儿：那条线是 `eco_sim` 的事。
+/// `eco_sim` 把“冻成冰球 / 冰球解冻”记成里程碑事件，总装时编排器经 `turn_events` 把当年的大事
+/// 传进来。剧本只认这两句事实，不拿气温去猜冰球线在哪儿：那条线是 `eco_sim` 的事。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IceNews {
     None,
@@ -48,9 +48,9 @@ pub enum IceNews {
 const FROZE_OVER_FACT: &str = "The planet is an iceball";
 const THAWED_FACT: &str = "The iceball is thawing";
 
-/// 核心记忆里有没有记在这一年名下的冰球事件。
-fn ice_news(memories: &str, turn: u32) -> IceNews {
-    memories
+/// 这一年的大事里有没有冰球事件。
+fn ice_news(this_year: &str, turn: u32) -> IceNews {
+    this_year
         .split(" | ")
         .filter_map(ledger::split_memory_line)
         .filter(|(made_turn, _)| *made_turn == turn)
@@ -80,9 +80,9 @@ pub struct WinNews {
 const WIN_FACT_HEAD: &str = "Habitability reached ";
 const WIN_FACT_MIDDLE: &str = ", crossing the win threshold of ";
 
-/// 核心记忆里有没有记在这一年名下的“越过胜利线”。
-fn win_news(memories: &str, turn: u32) -> Option<WinNews> {
-    memories
+/// 这一年的大事里有没有“越过胜利线”。
+fn win_news(this_year: &str, turn: u32) -> Option<WinNews> {
+    this_year
         .split(" | ")
         .filter_map(ledger::split_memory_line)
         .filter(|(made_turn, _)| *made_turn == turn)
@@ -166,8 +166,14 @@ impl TurnReading {
         Ok(Self {
             turn,
             temp_now: state.number(keys::TEMP_NOW_C),
-            ice: ice_news(state.get(keys::CORE_MEMORIES).unwrap_or(keys::NONE), turn),
-            win: win_news(state.get(keys::CORE_MEMORIES).unwrap_or(keys::NONE), turn),
+            ice: ice_news(
+                state.get(keys::THIS_YEAR_EVENTS).unwrap_or(keys::NONE),
+                turn,
+            ),
+            win: win_news(
+                state.get(keys::THIS_YEAR_EVENTS).unwrap_or(keys::NONE),
+                turn,
+            ),
             temp: need_number(state, keys::TEMP_CHANGE_C)?,
             o2: need_number(state, keys::O2_CHANGE)?,
             ch4: need_number(state, keys::CH4_CHANGE)?,

@@ -2,9 +2,9 @@
 //! 一局里所有要记住的东西都在这里，整体可序列化：存档存的就是它。
 
 use contracts::{
-    CrisisContext, EndingReport, GamePhase, LaunchRecord, PayloadTier, PlanetSnapshot,
-    SourceModule, StrainDesign, StrainPatch, StrainSpec, SynthesisRecord, TurnReport, WorldEvent,
-    WorldLedger,
+    AiCallRecord, CrisisContext, EndingReport, GamePhase, LaunchRecord, PayloadTier,
+    PlanetSnapshot, SourceModule, StrainDesign, StrainPatch, StrainSpec, SynthesisRecord,
+    TurnReport, WorldEvent, WorldLedger,
 };
 use earth_ai::ledger;
 use serde::{Deserialize, Serialize};
@@ -46,8 +46,6 @@ pub struct Session {
     pub designs: Vec<StrainDesign>,
     /// 下一份图纸的编号。
     pub next_design_number: u32,
-    /// 这一年已经发射、还没着陆的菌株规格：着陆后按它登记进账本。
-    pub in_transit: Vec<StrainSpec>,
     /// 已写进账本、下一年生效的突变补丁。
     pub pending_patches: Vec<StrainPatch>,
     /// 资方“塞入商业菌株”的条件还没兑现：下一发火箭要捎上它。
@@ -66,6 +64,10 @@ pub struct Session {
 
     /// 交给生态引擎的指令流水，读档时重放。
     pub eco_log: Vec<EcoCommand>,
+
+    /// 真实装配下这一局的全部 AI 调用（硬编码装配不记）。
+    #[serde(default)]
+    pub ai_calls: Vec<AiCallRecord>,
 }
 
 impl Session {
@@ -87,7 +89,6 @@ impl Session {
             turn_events_from: 0,
             designs: Vec::new(),
             next_design_number: 1,
-            in_transit: Vec::new(),
             pending_patches: Vec::new(),
             commercial_rider_due: false,
             crisis: None,
@@ -97,6 +98,7 @@ impl Session {
             launches_this_turn: Vec::new(),
             reports: Vec::new(),
             eco_log: Vec::new(),
+            ai_calls: Vec::new(),
         }
     }
 
@@ -105,8 +107,13 @@ impl Session {
         &self.event_ledger[self.unpruned_from.min(self.event_ledger.len())..]
     }
 
-    /// 传给 `earth_ai` 的核心记忆：裁剪后留下的长期记忆，加上近期的大事。
+    /// 核心记忆：裁剪后留下的长期记忆，加上近期的大事（包括这一年的）。
     pub fn pinned_memories(&self) -> Vec<String> {
+        self.memories_before(u32::MAX)
+    }
+
+    /// 结算时传给 `earth_ai` 的核心记忆：只到上一年为止。这一年的事另经 `turn_events` 传。
+    pub fn memories_before(&self, turn: u32) -> Vec<String> {
         self.ledger
             .pinned_memories
             .iter()
@@ -114,10 +121,17 @@ impl Session {
             .chain(
                 self.unpruned()
                     .iter()
-                    .filter(|event| event.memory_weight >= rules::RECENT_MEMORY_WEIGHT)
+                    .filter(|event| {
+                        event.turn < turn && event.memory_weight >= rules::RECENT_MEMORY_WEIGHT
+                    })
                     .map(ledger::memory_line),
             )
             .collect()
+    }
+
+    /// 正在进行的这一年到目前为止的全部事件。
+    pub fn this_turn_events(&self) -> &[WorldEvent] {
+        &self.event_ledger[self.turn_events_from.min(self.event_ledger.len())..]
     }
 
     /// 在轨工程菌的总量。

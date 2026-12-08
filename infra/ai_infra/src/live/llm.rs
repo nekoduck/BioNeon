@@ -15,7 +15,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use super::http;
-use crate::ports::{AiError, LlmGenerator, LlmRequest, LlmTask, ModelTier, OnTruncation};
+use crate::ports::{AiError, LlmGenerator, LlmRequest, LlmTask, ModelTier, OnTruncation, Usage};
 
 /// Claude Messages API 端点（官方主机，绝不走 `ANTHROPIC_BASE_URL`，那是 Claude Code 自己的）。
 pub const DEFAULT_BASE_URL: &str = "https://api.anthropic.com/v1/messages";
@@ -26,6 +26,10 @@ pub const API_KEY_ENV: &str = "CLAUDE_KEY";
 
 const HAIKU: &str = "claude-haiku-5-5";
 const SONNET: &str = "claude-sonnet-5-5";
+
+/// 每百万 token 的美元价目（输入，输出）：Anthropic 官方一方 API 价目，2026 年 11 月。
+/// Haiku 的价目只对 10 万 token 以内的提示词成立，这里的提示词只有几千 token。
+const PRICES_PER_MTOK: [(&str, f64, f64); 2] = [(HAIKU, 0.10, 0.50), (SONNET, 2.0, 10.0)];
 const TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_ATTEMPTS: u32 = 3;
 
@@ -128,41 +132,81 @@ impl LiveLlm {
 
 impl<T: LlmTask> LlmGenerator<T> for LiveLlm {
     fn generate(&self, request: &LlmRequest<T>) -> Result<String, AiError> {
-        let reply = self.post(&self.build_body(request))?;
-        let stop_reason = reply.get("stop_reason").and_then(Value::as_str);
+        self.generate_metered(request).0
+    }
 
-        // 安全分类器可能拒答：stop_reason == "refusal"。单独报成 `Refused`，让上层的兜底
-        // 生成器据此换模型重试（见 `super::FallbackLlm`）。
-        if stop_reason == Some("refusal") {
-            return Err(AiError::Refused(
-                "Claude 安全分类器拒答了这次请求".to_owned(),
-            ));
+    fn generate_metered(
+        &self,
+        request: &LlmRequest<T>,
+    ) -> (Result<String, AiError>, Option<Usage>) {
+        match self.post(&self.build_body(request)) {
+            Ok(reply) => (read_reply(request, &reply), usage(&reply)),
+            Err(error) => (Err(error), None),
         }
-        // output_config.format 保证第一个文本块就是符合 schema 的 JSON 文本。
-        let text = reply
-            .get("content")
-            .and_then(Value::as_array)
-            .and_then(|blocks| {
-                blocks
-                    .iter()
-                    .find(|block| block.get("type").and_then(Value::as_str) == Some("text"))
-            })
-            .and_then(|block| block.get("text"))
-            .and_then(Value::as_str);
-        // 写到 max_tokens 被截断的 JSON 解析不了：单独报出来，免得被当成“格式不对”。
-        let truncated =
-            || AiError::InvalidResponse("LLM 输出写到 max_tokens 上限被截断".to_owned());
-        match (text, stop_reason) {
-            // 被截断多半是模型在最后一个字符串里收不住，一句接一句地写到写满，前面的字段都是完整的。
-            // 任务说了能用，就把写了一半的 JSON 补全交出去，不白扔这次调用。
-            (Some(text), Some("max_tokens")) => match request.task.profile().on_truncation {
-                OnTruncation::KeepWritten => Ok(close_truncated_json(text)),
-                OnTruncation::Fail => Err(truncated()),
-            },
-            (Some(text), _) => Ok(text.to_owned()),
-            (None, Some("max_tokens")) => Err(truncated()),
-            (None, _) => Err(AiError::InvalidResponse("LLM 回包里没有文本块".to_owned())),
-        }
+    }
+}
+
+/// 回包里的用量。没用提示词缓存；万一回包报了缓存 token，也按普通输入价算（只会高估）。
+fn usage(reply: &Value) -> Option<Usage> {
+    let usage = reply.get("usage")?;
+    let tokens = |field: &str| usage.get(field).and_then(Value::as_u64).unwrap_or(0);
+    let model = reply
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let input_tokens = tokens("input_tokens")
+        + tokens("cache_creation_input_tokens")
+        + tokens("cache_read_input_tokens");
+    let output_tokens = tokens("output_tokens");
+    let cost_usd = PRICES_PER_MTOK
+        .iter()
+        .find(|(name, _, _)| model.starts_with(name))
+        .map(|(_, input_price, output_price)| {
+            (input_tokens as f64 * input_price + output_tokens as f64 * output_price) / 1e6
+        });
+    Some(Usage {
+        model,
+        input_tokens,
+        output_tokens,
+        cost_usd,
+    })
+}
+
+/// 从回包里取出 JSON 文本，或者说明为什么取不出来。
+fn read_reply<T: LlmTask>(request: &LlmRequest<T>, reply: &Value) -> Result<String, AiError> {
+    let stop_reason = reply.get("stop_reason").and_then(Value::as_str);
+
+    // 安全分类器可能拒答：stop_reason == "refusal"。单独报成 `Refused`，让上层的兜底
+    // 生成器据此换模型重试（见 `super::FallbackLlm`）。
+    if stop_reason == Some("refusal") {
+        return Err(AiError::Refused(
+            "Claude 安全分类器拒答了这次请求".to_owned(),
+        ));
+    }
+    // output_config.format 保证第一个文本块就是符合 schema 的 JSON 文本。
+    let text = reply
+        .get("content")
+        .and_then(Value::as_array)
+        .and_then(|blocks| {
+            blocks
+                .iter()
+                .find(|block| block.get("type").and_then(Value::as_str) == Some("text"))
+        })
+        .and_then(|block| block.get("text"))
+        .and_then(Value::as_str);
+    // 写到 max_tokens 被截断的 JSON 解析不了：单独报出来，免得被当成“格式不对”。
+    let truncated = || AiError::InvalidResponse("LLM 输出写到 max_tokens 上限被截断".to_owned());
+    match (text, stop_reason) {
+        // 被截断多半是模型在最后一个字符串里收不住，一句接一句地写到写满，前面的字段都是完整的。
+        // 任务说了能用，就把写了一半的 JSON 补全交出去，不白扔这次调用。
+        (Some(text), Some("max_tokens")) => match request.task.profile().on_truncation {
+            OnTruncation::KeepWritten => Ok(close_truncated_json(text)),
+            OnTruncation::Fail => Err(truncated()),
+        },
+        (Some(text), _) => Ok(text.to_owned()),
+        (None, Some("max_tokens")) => Err(truncated()),
+        (None, _) => Err(AiError::InvalidResponse("LLM 回包里没有文本块".to_owned())),
     }
 }
 

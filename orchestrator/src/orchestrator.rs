@@ -12,16 +12,16 @@
 
 use bio_ai::BioAiEngine;
 use contracts::{
-    CommandRejection, CrisisKind, GamePhase, GameView, HearingExchange, IBioAIEngine,
+    AiCallRecord, CommandRejection, CrisisKind, GamePhase, GameView, HearingExchange, IBioAIEngine,
     IEarthAIEngine, IEcoSimEngine, ITurnOrchestrator, LaunchRecord, MutationDirection,
-    MutationEvent, PayloadTier, PlanetDelta, PlanetSnapshot, RejectionReason, SourceModule,
-    StrainCategory, StrainDesign, StrainPatch, StrainSpec, SynthesisOutcome, SynthesisRecord,
-    TurnReport, WorldEvent,
+    MutationEvent, PayloadTier, PlanetSnapshot, RejectionReason, SourceModule, StrainCategory,
+    StrainDesign, StrainSpec, SynthesisOutcome, SynthesisRecord, TurnReport, WorldEvent,
 };
 use earth_ai::EarthAiEngine;
 use earth_ai::ledger::{CapitalCondition, CovenantTerms};
 use eco_sim::EcoSimEngine;
 
+use crate::meter::AiMeter;
 use crate::session::{EcoCommand, Session};
 use crate::{endings, rules, save, view, workshop};
 
@@ -31,6 +31,8 @@ pub struct TurnOrchestrator {
     bio: Box<dyn IBioAIEngine>,
     earth: Box<dyn IEarthAIEngine>,
     session: Session,
+    /// 真实装配时，从两个 AI 模块的调用记录里取调用，记进 `session.ai_calls`。
+    meter: AiMeter,
 }
 
 impl TurnOrchestrator {
@@ -47,6 +49,7 @@ impl TurnOrchestrator {
             bio,
             earth,
             session: Session::new(seed, planet),
+            meter: AiMeter::off(),
         }
     }
 
@@ -61,16 +64,27 @@ impl TurnOrchestrator {
         )
     }
 
-    /// 真实 AI 装配：阶段二、三接真实 Jev / LLM（读环境变量里的 key）。装配失败时返回原因。
+    /// 真实 AI 装配：阶段二、三接真实 Jev / LLM（读环境变量里的 key），并记下每一次 AI 调用的
+    /// 延迟、token 和成本（见 [`ITurnOrchestrator::ai_calls`]）。装配失败时返回原因。
     pub fn live_from_env(seed: u64) -> Result<Self, String> {
-        let bio = BioAiEngine::live_from_env().map_err(|error| error.to_string())?;
-        let earth = EarthAiEngine::live_from_env().map_err(|error| error.to_string())?;
-        Ok(Self::new(
+        let (bio, bio_log) =
+            BioAiEngine::live_from_env_with_trace().map_err(|error| error.to_string())?;
+        let (earth, earth_log) =
+            EarthAiEngine::live_from_env_with_trace().map_err(|error| error.to_string())?;
+        let mut game = Self::new(
             Box::new(EcoSimEngine::new(seed)),
             Box::new(bio),
             Box::new(earth),
             seed,
-        ))
+        );
+        game.meter = AiMeter::new(bio_log, earth_log);
+        Ok(game)
+    }
+
+    /// 把 `module` 在 `step` 这一步刚发出的 AI 调用记进这一局。
+    fn meter_ai(&mut self, module: SourceModule, step: &str) {
+        let records = self.meter.take(self.session.turn, module, step);
+        self.session.ai_calls.extend(records);
     }
 
     /// 备战阶段才能做的事，先过这一关。
@@ -83,65 +97,19 @@ impl TurnOrchestrator {
         Err(reject(RejectionReason::WrongPhase, message))
     }
 
-    /// 调 `deploy_strain`，并记进指令流水和在途清单。
+    /// 调 `deploy_strain`，并记进指令流水（读档时重放）。
     fn deploy(&mut self, strain: StrainSpec, payload_tier: PayloadTier) {
         self.eco.deploy_strain(strain.clone(), payload_tier);
         self.session.eco_log.push(EcoCommand::Deploy {
-            strain: strain.clone(),
+            strain,
             payload_tier,
         });
-        if !self
-            .session
-            .in_transit
-            .iter()
-            .any(|carried| carried.id == strain.id)
-        {
-            self.session.in_transit.push(strain);
-        }
     }
 
-    /// 把这一年的仿真结果记进账本：补丁、各菌株的存量、新着陆的菌株、星球快照。
-    ///
-    /// 接口不提供回读在轨菌株的方法，账本里的菌株靠这里跟上：补丁按与 `eco_sim` 相同的
-    /// 取值规则加到同一株菌上，存量取 `PlanetDelta::strain_biomass`，第一次出现在其中的
-    /// 菌株就是这一年着陆的（坠毁的探针不会出现）。
-    fn record_step(
-        &mut self,
-        planet: &PlanetSnapshot,
-        delta: &PlanetDelta,
-        patches: &[StrainPatch],
-    ) {
-        let strains = &mut self.session.ledger.strains;
-        for patch in patches {
-            if let Some(strain) = strains
-                .iter_mut()
-                .find(|strain| strain.id == patch.target_strain_id)
-            {
-                *strain = bio_ai::policy::apply_modifiers(strain, &patch.modifiers);
-            }
-        }
-        for change in &delta.strain_biomass {
-            match strains
-                .iter_mut()
-                .find(|strain| strain.id == change.strain_id)
-            {
-                Some(strain) => strain.biomass = change.after,
-                None => {
-                    if let Some(landed) = self
-                        .session
-                        .in_transit
-                        .iter()
-                        .find(|carried| carried.id == change.strain_id)
-                    {
-                        strains.push(StrainSpec {
-                            biomass: change.after,
-                            ..landed.clone()
-                        });
-                    }
-                }
-            }
-        }
-        self.session.in_transit.clear();
+    /// 把这一年的仿真结果记进账本：星球快照，和生态引擎报上来的在轨菌株（补丁之后的性状、
+    /// 现在的存量；坠毁的探针不在其中）。
+    fn record_step(&mut self, planet: &PlanetSnapshot) {
+        self.session.ledger.strains = self.eco.active_strains();
         self.session.ledger.planet = planet.clone();
     }
 
@@ -193,6 +161,7 @@ impl TurnOrchestrator {
         if turn % rules::PRUNE_EVERY_TURNS == 0 && !self.session.unpruned().is_empty() {
             let recent = self.session.unpruned().to_vec();
             let kept = self.earth.prune_long_term_memories(&recent);
+            self.meter_ai(SourceModule::EarthAi, "prune_memories");
             self.session
                 .ledger
                 .pinned_memories
@@ -321,6 +290,7 @@ impl ITurnOrchestrator for TurnOrchestrator {
         let result =
             self.bio
                 .synthesize_custom_strain(&draft, idea_zh.trim(), &self.session.ledger.planet);
+        self.meter_ai(SourceModule::BioAi, "customize_strain");
         self.session
             .event_ledger
             .extend(result.events.iter().cloned());
@@ -459,13 +429,18 @@ impl ITurnOrchestrator for TurnOrchestrator {
         self.session.eco_log.push(EcoCommand::Step {
             patches: patches.clone(),
         });
-        self.record_step(&planet, &delta, &patches);
+        self.record_step(&planet);
         self.session.event_ledger.extend(eco_events);
 
-        // ③ 外星生态涌现 · M2：拿 M1 算出的真实变化量评估突变；补丁立即写进账本，下一年生效。
-        let mutation =
-            self.bio
-                .evaluate_and_spawn_mutation(&planet, &delta, &self.session.ledger.strains);
+        // ③ 外星生态涌现 · M2：拿 M1 算出的真实变化量和这一年的事件（死因）评估突变；
+        //    补丁立即写进账本，下一年生效。
+        let mutation = self.bio.evaluate_and_spawn_mutation(
+            &planet,
+            &delta,
+            &self.session.ledger.strains,
+            self.session.this_turn_events(),
+        );
+        self.meter_ai(SourceModule::BioAi, "evaluate_mutation");
         if let Some(mutation) = &mutation {
             self.session
                 .pending_patches
@@ -473,15 +448,17 @@ impl ITurnOrchestrator for TurnOrchestrator {
             self.session.event_ledger.push(mutation_event(mutation));
         }
 
-        // ④ 地球结算与舆论 · M3：客观变化量 + 玩家发言 + 核心记忆。
-        let pinned = self.session.pinned_memories();
+        // ④ 地球结算与舆论 · M3：客观变化量 + 玩家发言 + 这一年的事件 + 往年的核心记忆。
+        let pinned = self.session.memories_before(turn);
         let outcome = self.earth.settle_turn_pr_and_finance(
             &self.session.ledger.earth,
             &planet,
             &delta,
             statement,
+            self.session.this_turn_events(),
             &pinned,
         );
+        self.meter_ai(SourceModule::EarthAi, "settle_turn");
         self.session.ledger.earth = outcome.earth.clone();
         self.session
             .event_ledger
@@ -544,6 +521,7 @@ impl ITurnOrchestrator for TurnOrchestrator {
 
         // ⑤ 危机中断 · M3：打一轮。
         let result = self.earth.run_crisis_hearing_round(&ctx, defense);
+        self.meter_ai(SourceModule::EarthAi, "crisis_hearing");
         self.session.ledger.earth = result.earth.clone();
         self.session
             .event_ledger
@@ -600,6 +578,10 @@ impl ITurnOrchestrator for TurnOrchestrator {
         }
         self.session = session;
         Ok(self.view())
+    }
+
+    fn ai_calls(&self) -> Vec<AiCallRecord> {
+        self.session.ai_calls.clone()
     }
 }
 

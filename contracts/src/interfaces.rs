@@ -9,10 +9,10 @@
 //!   （阶段不对、钱不够、设计不存在），不是 AI 故障，被拒绝的指令不改变任何状态。
 
 use crate::models::{
-    CommandRejection, CrisisContext, EarthSnapshot, GameView, HearingRoundResult, LaunchRecord,
-    MutationEvent, PayloadTier, PlanetDelta, PlanetSnapshot, StrainCategory, StrainDesign,
-    StrainPatch, StrainSpec, StrainSynthesisResult, SynthesisRecord, TurnEarthOutcome, TurnReport,
-    WorldEvent,
+    AiCallRecord, CommandRejection, CrisisContext, EarthSnapshot, GameView, HearingRoundResult,
+    LaunchRecord, MutationEvent, PayloadTier, PlanetDelta, PlanetSnapshot, StrainCategory,
+    StrainDesign, StrainPatch, StrainSpec, StrainSynthesisResult, SynthesisRecord,
+    TurnEarthOutcome, TurnReport, WorldEvent,
 };
 
 /// [阶段一 / 模块 1] 行星生态与物理仿真沙盒：纯确定性 Code，零 AI 调用、零资金限制。
@@ -31,6 +31,13 @@ pub trait IEcoSimEngine: Send + Sync {
         &mut self,
         external_patches: Option<Vec<StrainPatch>>,
     ) -> (PlanetSnapshot, PlanetDelta, Vec<WorldEvent>);
+
+    /// 星球上的工程菌现在的样子：投放时的规格加上已经生效的补丁，`biomass` 是现在的存量。
+    /// 灭绝的也在（菌量为 0），坠毁的探针不在。
+    ///
+    /// 这个方法是阶段四人工评审后加的，方案原文没有：编排器和双屏靠它知道在轨菌株的性状，
+    /// 不必照补丁的取值规则自己另记一份。
+    fn active_strains(&self) -> Vec<StrainSpec>;
 }
 
 /// [阶段二 / 模块 2] AI 基因工坊与生态涌现引擎：Jev 裁判防作弊 + LLM 创世合成。
@@ -46,11 +53,15 @@ pub trait IBioAIEngine: Send + Sync {
 
     /// Jev 判选择压力 → 低于阈值直接返回 `None`
     /// → 高于阈值调 LLM 发明涌现突变体 → Jev 物理事实一致性质检。
+    ///
+    /// `turn_events` 是这一年到目前为止的事件（阶段一的着陆、死因、里程碑等）：菌株为什么死，
+    /// 照阶段一写下的死因读，不在这里另算一遍。这个参数是阶段四人工评审后加的，方案原文没有。
     fn evaluate_and_spawn_mutation(
         &self,
         planet_ctx: &PlanetSnapshot,
         delta: &PlanetDelta,
         active_strains: &[StrainSpec],
+        turn_events: &[WorldEvent],
     ) -> Option<MutationEvent>;
 }
 
@@ -62,12 +73,17 @@ pub trait IEarthAIEngine: Send + Sync {
     ///
     /// `planet` 是这一年结算后的行星快照（与 `planet_delta` 同一年）：头条写得出绝对读数，
     /// 到期的承诺由 Code 拿它核对兑没兑现。这个参数是阶段三人工评审后加的，方案原文没有。
+    ///
+    /// `turn_events` 是这一年在星球和发射场上发生的事（冻成冰球、解冻、越过胜利线、突变、
+    /// 商业菌株搭车……），`pinned_memories` 只管往年留下来的核心记忆。这个参数是阶段四人工评审
+    /// 后加的，方案原文没有。
     fn settle_turn_pr_and_finance(
         &self,
         earth: &EarthSnapshot,
         planet: &PlanetSnapshot,
         planet_delta: &PlanetDelta,
         pr_statement_zh: &str,
+        turn_events: &[WorldEvent],
         pinned_memories: &[String],
     ) -> TurnEarthOutcome;
 
@@ -152,6 +168,12 @@ pub trait ITurnOrchestrator: Send + Sync {
 
     /// 读档：用存档文本恢复整局状态，返回恢复后的双屏视图。读不出来时拒绝，当前这一局不受影响。
     fn load(&mut self, save: &str) -> Result<GameView, CommandRejection>;
+
+    /// 这一局到现在的全部 AI 调用，按调用的先后排列（存档里有它，读档后接着记）。
+    /// 用来统计每回合的延迟与成本；硬编码装配不发 AI 请求，返回空表。
+    ///
+    /// 这个方法是阶段四人工评审后加的：没有它，客户端量不出一回合等了多久、一局花了多少钱。
+    fn ai_calls(&self) -> Vec<AiCallRecord>;
 }
 
 /// 编译期保证四个接口都能作为 trait object 使用。

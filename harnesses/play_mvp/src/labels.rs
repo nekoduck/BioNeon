@@ -2,7 +2,7 @@
 
 use contracts::{
     CrisisKind, GameEnding, GamePhase, MediaAngle, PayloadTier, PlanetLook, Scientist,
-    StrainCategory, StrainModifiers, StrainSpec, SynthesisOutcome,
+    SourceModule, StrainCategory, StrainModifiers, StrainSpec, SynthesisOutcome,
 };
 
 /// 状态球：颜色名和一句说明。
@@ -39,6 +39,16 @@ pub fn tier_zh(payload_tier: PayloadTier) -> &'static str {
     match payload_tier {
         PayloadTier::Probe => "探针",
         PayloadTier::Ark => "方舟",
+    }
+}
+
+/// 事件 / 调用来自哪个模块。
+pub fn module_zh(module: SourceModule) -> &'static str {
+    match module {
+        SourceModule::EcoSim => "生态仿真",
+        SourceModule::BioAi => "基因工坊",
+        SourceModule::EarthAi => "地球结算",
+        SourceModule::Orchestrator => "编排器",
     }
 }
 

@@ -58,6 +58,8 @@ pub mod keys {
     pub const VC_COVENANT: &str = "vc_covenant";
     pub const COVENANT_PACE: &str = "covenant_pace";
     pub const CORE_MEMORIES: &str = "core_memories";
+    /// 这一年在星球和发射场上发生的大事（编排器经 `turn_events` 传进来），每条 `T<回合>: 英文事实`。
+    pub const THIS_YEAR_EVENTS: &str = "this_year_events";
 
     // —— state：发布会发言 ——
     /// 发言的英文摘要。
@@ -379,11 +381,11 @@ fn turn_theatre_instruction() -> String {
          the chief engineer: promise_quotes_zh holds the original Chinese words when the core \
          memories kept them, and the first headline (and the crisis opening, when wanted) must \
          quote them word for word in “…” and set them against the reading in promises_due_now. \
-         core_memories also carries what happened on the planet this year: an entry dated with \
-         the current turn (T<turn>) saying the planet froze into an iceball, or that the iceball \
-         thawed, is this year's biggest story and one headline must report it; other entries \
-         dated with the current turn (a mutant strain, a commercial strain on board) may be \
-         worked in where they fit. Write only the sections listed in sections_wanted.\n{}\n\
+         this_year_events lists what happened on the planet this year, and core_memories what \
+         earlier years left behind: a this_year_events entry saying the planet froze into an \
+         iceball, or that the iceball thawed, is this year's biggest story and one headline must \
+         report it; the other this_year_events entries (a mutant strain, a commercial strain on \
+         board) may be worked in where they fit. Write only the sections listed in sections_wanted.\n{}\n\
          Output JSON fields:\n{}",
         field_docs::FACT_RULE,
         field_docs::LANGUAGE_RULE,

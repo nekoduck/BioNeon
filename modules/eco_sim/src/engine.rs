@@ -128,6 +128,10 @@ impl IEcoSimEngine for EcoSimEngine {
         self.planet.clone()
     }
 
+    fn active_strains(&self) -> Vec<StrainSpec> {
+        self.colonies.clone()
+    }
+
     fn validate_strain_budget(&self, strain: &StrainSpec) -> (bool, f64) {
         (
             strain.atp_cost <= ATP_BUDGET,

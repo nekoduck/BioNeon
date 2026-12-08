@@ -769,9 +769,14 @@ impl Desk {
         let start = self.trace.len();
         let started = Instant::now();
         let pinned = self.game.pinned();
-        let outcome =
-            self.engine
-                .settle_turn_pr_and_finance(&before, &planet, &delta, statement_zh, &pinned);
+        let outcome = self.engine.settle_turn_pr_and_finance(
+            &before,
+            &planet,
+            &delta,
+            statement_zh,
+            &[],
+            &pinned,
+        );
         let wall = started.elapsed();
         let calls = self.trace.since(start);
 
@@ -1973,6 +1978,19 @@ fn print_answers(request: &JevRequest, response: &JevResponse, indent: &str, yea
     }
 }
 
+/// 真实调用的用量（剧本调用没有，什么也不打）。
+fn print_usage(usage: Option<&earth_ai::ports::Usage>) {
+    if let Some(usage) = usage {
+        let cost = usage
+            .cost_usd
+            .map_or_else(|| "价格未知".to_owned(), |cost| format!("${cost:.5}"));
+        println!(
+            "      用量 {}：输入 {} / 输出 {} token，{cost}",
+            usage.model, usage.input_tokens, usage.output_tokens
+        );
+    }
+}
+
 /// 打印 AI 调用明细：请求的 state、问题 / 指令、原始回答。
 fn print_call_details(calls: &[AiCall]) {
     for (index, call) in calls.iter().enumerate() {
@@ -1981,6 +1999,7 @@ fn print_call_details(calls: &[AiCall]) {
                 request,
                 outcome,
                 elapsed,
+                usage,
             } => {
                 println!(
                     "    AI 调用 {} · Jev Fan-Out，{} 问（{}）",
@@ -1988,6 +2007,7 @@ fn print_call_details(calls: &[AiCall]) {
                     request.questions.len(),
                     millis(*elapsed)
                 );
+                print_usage(usage.as_ref());
                 for (key, value) in request.state.entries() {
                     println!("      state.{key}: {value}");
                 }
@@ -2017,6 +2037,7 @@ fn print_call_details(calls: &[AiCall]) {
                 request,
                 outcome,
                 elapsed,
+                usage,
             } => {
                 println!(
                     "    AI 调用 {} · LLM[{source}] {}（{}）",
@@ -2024,6 +2045,7 @@ fn print_call_details(calls: &[AiCall]) {
                     request.task.name(),
                     millis(*elapsed)
                 );
+                print_usage(usage.as_ref());
                 println!("      指令 {}", request.instruction);
                 for (key, value) in request.state.entries() {
                     println!("      state.{key}: {value}");

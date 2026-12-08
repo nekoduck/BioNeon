@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use crate::session::{EcoCommand, Session};
 
 /// 存档格式版本。格式变了就加一，老存档读的时候直接拒绝。
-pub const SAVE_FORMAT: u32 = 1;
+pub const SAVE_FORMAT: u32 = 2;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct SaveFile {

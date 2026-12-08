@@ -7,7 +7,7 @@
 
 pub use ai_infra::ports::{
     AiError, AiState, ChoiceOption, Effort, JevAnswer, JevJudge, JevQuestion, JevQuestionKind,
-    JevRequest, JevResponse, LlmGenerator, LlmProfile, ModelTier, OnTruncation,
+    JevRequest, JevResponse, LlmGenerator, LlmProfile, ModelTier, OnTruncation, Usage,
 };
 
 use crate::schema;

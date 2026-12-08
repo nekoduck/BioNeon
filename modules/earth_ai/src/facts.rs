@@ -4,7 +4,7 @@
 //! 接口同时给了这一年结算后的行星快照（`PlanetSnapshot`）和当年的变化量（`PlanetDelta`）：
 //! 事实里既有“变了多少”，也有“现在是多少”；到期的承诺由 Code 拿快照核对兑没兑现。
 
-use contracts::{EarthSnapshot, PlanetDelta, PlanetSnapshot};
+use contracts::{EarthSnapshot, PlanetDelta, PlanetSnapshot, SourceModule, WorldEvent};
 
 use crate::ledger::{
     self, CovenantPace, CovenantTerms, PlanetMetric, PromiseMemory, PromiseOutcome, PromiseRecord,
@@ -204,7 +204,10 @@ pub struct TurnFacts {
     pub earth: EarthSnapshot,
     pub promises: Vec<PromiseEntry>,
     pub covenant: CovenantView,
+    /// 往年留下来的核心记忆。
     pub memories: Vec<String>,
+    /// 这一年的大事（记忆权重过线的那些），每条 `T<回合>: 英文事实`。
+    pub this_year: Vec<String>,
 }
 
 impl TurnFacts {
@@ -212,8 +215,17 @@ impl TurnFacts {
         earth: &EarthSnapshot,
         planet: &PlanetSnapshot,
         delta: &PlanetDelta,
+        turn_events: &[WorldEvent],
         pinned_memories: &[String],
     ) -> Self {
+        let this_year = turn_events
+            .iter()
+            .filter(|event| {
+                event.source_module != SourceModule::EarthAi
+                    && event.memory_weight >= policy::THIS_YEAR_EVENT_WEIGHT
+            })
+            .map(ledger::memory_line)
+            .collect();
         let covenant = match earth.active_covenant.trim() {
             "" => CovenantView::None,
             line => match CovenantTerms::parse(line) {
@@ -258,7 +270,22 @@ impl TurnFacts {
             promises,
             covenant,
             memories: pinned_memories.to_vec(),
+            this_year,
         }
+    }
+
+    /// 往年的核心记忆加上这一年的大事：质询方看的是这一整份。
+    pub fn memories_with_this_year(&self) -> Vec<String> {
+        self.memories
+            .iter()
+            .chain(&self.this_year)
+            .cloned()
+            .collect()
+    }
+
+    /// 这一年大事的英文简述。
+    pub fn this_year_brief_en(&self) -> String {
+        join_or_none(self.this_year.iter().cloned())
     }
 
     /// 工程菌总生物量的相对变化（%）；之前没有工程菌时为 0。
@@ -553,6 +580,7 @@ impl TurnFacts {
             .with(keys::PROMISES_DUE_NOW, self.due_promises_brief_en())
             .with(keys::VC_COVENANT, self.covenant_brief_en())
             .with(keys::COVENANT_PACE, self.covenant_pace_en())
+            .with(keys::THIS_YEAR_EVENTS, self.this_year_brief_en())
             .with(keys::CORE_MEMORIES, self.memories_brief_en())
     }
 }

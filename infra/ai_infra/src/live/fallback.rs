@@ -4,7 +4,7 @@
 //! 还会白费一次调用。它对具体是哪家 LLM 无知——主、兜底都只是 `LlmGenerator`，所以这一层逻辑
 //! 很薄，也能套在任意两个生成器上。
 
-use crate::ports::{AiError, LlmGenerator, LlmRequest, LlmTask};
+use crate::ports::{AiError, LlmGenerator, LlmRequest, LlmTask, Usage};
 
 /// 主 LLM 拒答时切到兜底 LLM 的组合生成器。
 pub struct FallbackLlm<T: LlmTask> {
@@ -20,8 +20,19 @@ impl<T: LlmTask> FallbackLlm<T> {
 
 impl<T: LlmTask> LlmGenerator<T> for FallbackLlm<T> {
     fn generate(&self, request: &LlmRequest<T>) -> Result<String, AiError> {
-        match self.primary.generate(request) {
-            Err(error) if error.is_refusal() => self.fallback.generate(request),
+        self.generate_metered(request).0
+    }
+
+    /// 兜底时两次调用都计费：用量是两次相加，模型名取最后作答的那一家。
+    fn generate_metered(
+        &self,
+        request: &LlmRequest<T>,
+    ) -> (Result<String, AiError>, Option<Usage>) {
+        match self.primary.generate_metered(request) {
+            (Err(error), primary_usage) if error.is_refusal() => {
+                let (outcome, fallback_usage) = self.fallback.generate_metered(request);
+                (outcome, Usage::sum(primary_usage, fallback_usage))
+            }
             other => other,
         }
     }
