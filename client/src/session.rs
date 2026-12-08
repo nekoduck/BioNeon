@@ -10,15 +10,18 @@ use std::sync::Arc;
 use bevy::prelude::*;
 use bio_ai::BioAiEngine;
 use contracts::{
-    HABITABILITY_WIN_THRESHOLD, IBioAIEngine, MutationEvent, PayloadTier, StrainCategory,
-    SynthesisOutcome,
+    HABITABILITY_WIN_THRESHOLD, IBioAIEngine, MutationEvent, PayloadTier, PlanetSnapshot,
+    StrainCategory, SynthesisOutcome,
 };
 use eco_sim::EcoSimEngine;
-use eco_sim::ecology::ATP_BUDGET;
+use eco_sim::atmosphere::ICEBALL_TEMP_C;
+use eco_sim::ecology::{self, ATP_BUDGET, Fitness, TEMP_TOLERANCE_SPAN_C};
 use eco_sim::genes;
+use eco_sim::launch::{ARK_BIOMASS, PROBE_BIOMASS, PROBE_CRASH_CHANCE};
 use eco_sim::planet::habitability_checklist;
 use orchestrator::{
     AiJob, AiResult, AiTask, Campaign, DesignOrigin, LandingOutcome, Phase, SynthesisTarget,
+    shown_habitability,
 };
 
 use crate::text;
@@ -252,7 +255,8 @@ pub struct Turnover {
     pub start: f64,
     pub duration: f64,
     pub rockets: Vec<RocketFx>,
-    /// 这一年第一次出现的菌株：火箭落地前不显示。
+    /// 这一年在星球上从无到有的菌株：第一次落地的，和灭绝后重新投放、又落了地的。
+    /// 火箭落地前都不显示。后一种在内核里还是原来那个菌落，不算新菌落，着陆气泡写“复活”。
     pub new_colonies: Vec<String>,
 }
 
@@ -324,7 +328,7 @@ pub enum Modal {
     Ending,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum WorkshopTab {
     Designer,
     Synthesis,
@@ -515,6 +519,21 @@ impl Session {
         Ok(())
     }
 
+    /// 现在为什么不能发射；能发射时为 `None`。底栏的发射台按钮、设计库的卡片和发射台都用这几句：
+    /// 同一个状态，几处给的原因要一样。过场播完、演化判定还没回来时，这一年已经结算完了，
+    /// 不能再叫玩家等结算。
+    pub fn launch_blocked(&self) -> Option<&'static str> {
+        if self.campaign.is_over() {
+            Some("本局已经结束，不能再发射。")
+        } else if self.turnover.is_some() {
+            Some("这一年正在结算，等它结束再发射。")
+        } else if self.campaign.phase() != Phase::Planning {
+            Some("演化判定回来之前不能发射。")
+        } else {
+            None
+        }
+    }
+
     // ── 通知与气泡 ──
 
     pub fn toast(
@@ -547,17 +566,27 @@ impl Session {
     ) {
         let id = self.next_marker;
         self.next_marker += 1;
-        // 同一处的气泡错开一点，免得叠在一起。
-        let crowd = self
-            .markers
-            .iter()
-            .filter(|marker| marker.popped.is_none() && marker.local.distance(local) < 0.06)
-            .count();
-        let local = if crowd == 0 {
-            local
-        } else {
-            offset_direction(local, 0.07 * crowd as f32, crowd as f32 * 2.1)
+        // 同一处的气泡错开一点，免得叠在一起：从原位起沿螺线一格格往外试，落在第一个空位上。
+        // 按气泡的实际位置找空位，不按原位附近数人头：挪开的气泡已经不在原位附近了，
+        // 数人头数不到它，第三个起就全挤到同一格。
+        let slot = |k: usize| {
+            if k == 0 {
+                local
+            } else {
+                offset_direction(local, 0.07 * k as f32, k as f32 * 2.1)
+            }
         };
+        let vacant = |point: Vec3| {
+            !self
+                .markers
+                .iter()
+                .any(|marker| marker.popped.is_none() && marker.local.distance(point) < 0.06)
+        };
+        // 相邻两格相隔 0.07 弧度，一个气泡最多占住相邻的两格：试 2n + 1 格就有空位。
+        let local = (0..=2 * self.markers.len())
+            .map(slot)
+            .find(|&point| vacant(point))
+            .unwrap_or(local);
         self.markers.push(Marker {
             id,
             kind,
@@ -721,7 +750,21 @@ impl Session {
         if let Err(reason) = self.can_advance() {
             return Err(reason.to_owned());
         }
+        // 灭绝的菌落留在表里，重新投放后编排器照老菌落结算，不记进 new_colonies；
+        // 可它在星球上同样是从无到有，要等火箭落地才出现。先记下结算前已经灭绝的。
+        let extinct: Vec<String> = self
+            .campaign
+            .colonies()
+            .iter()
+            .filter(|colony| !colony.alive())
+            .map(|colony| colony.id().to_owned())
+            .collect();
         let task = self.campaign.advance_year()?;
+        // 结局之后合成结果一律作废（编排器不再落账）：现在就丢掉还在跑的合成，别让右栏
+        // 一直挂着“基因合成中”，等线程回来再悄无声息地消失。丢掉 AiJob 只是放开线程，它跑完自己退出。
+        if self.campaign.is_over() {
+            self.synthesis = None;
+        }
         if let Some(task) = task {
             self.evolution = Some(AiJob::spawn(self.bio.clone(), task));
             self.evolution_started = now;
@@ -730,7 +773,15 @@ impl Session {
             return Ok(());
         };
         let year = report.turn;
-        let new_colonies = report.new_colonies.clone();
+        let mut new_colonies = report.new_colonies.clone();
+        for news in &report.landings {
+            if news.landed > 0
+                && extinct.contains(&news.design_id)
+                && !new_colonies.contains(&news.design_id)
+            {
+                new_colonies.push(news.design_id.clone());
+            }
+        }
 
         // 这一年发出的火箭。
         let mut rockets = Vec::new();
@@ -774,6 +825,11 @@ impl Session {
     pub fn tick(&mut self, now: f64, settings: &Settings) {
         let dt = (now - self.last_tick).max(0.0);
         self.last_tick = now;
+        // 过期的通知和放完爆开动画的气泡每帧都清，暂停时也照清：HUD 在菜单底下照样画它们，
+        // 爆开动画按真实时间走，点破的气泡留过 0.6 秒，动画进度就超过 1，颜色系数成了负数。
+        self.toasts.retain(|toast| now - toast.born < toast.ttl);
+        self.markers
+            .retain(|marker| marker.popped.is_none_or(|popped| now - popped < 0.6));
         // 暂停菜单写着 PAUSED：过场和自动推进的计时跟着往后挪，这一局停在原地。
         // 后台的 AI 调用停不下来，照常跑完，结果等回到指挥中心再落账。
         if self.modal == Modal::Menu {
@@ -832,10 +888,9 @@ impl Session {
         {
             let ticket = pending.ticket;
             self.synthesis = None;
+            // 结局之后不会有合成回来：advance 在结局那一刻就丢掉了还在跑的合成，之后也提交不了新的。
             match self.campaign.apply_ai_result(result) {
                 Ok(()) => self.on_synthesis(ticket, now),
-                // 结局之后才回来的合成已经作废，悄悄丢掉，不往结局画面上弹通知。
-                Err(_) if self.campaign.is_over() => {}
                 Err(error) => self.toast(Tone::Bad, "合成结果没能落账", error, now),
             }
         }
@@ -850,10 +905,6 @@ impl Session {
             self.auto_advance = false;
             self.toast(Tone::Warn, "自动推进已停止", error, now);
         }
-
-        self.toasts.retain(|toast| now - toast.born < toast.ttl);
-        self.markers
-            .retain(|marker| marker.popped.is_none_or(|popped| now - popped < 0.6));
     }
 
     fn on_mutation(&mut self, mutation: MutationEvent, now: f64) {
@@ -953,11 +1004,34 @@ impl Session {
                     .colony(&news.design_id)
                     .map(|colony| colony.spec.biomass)
                     .unwrap_or(0.0);
-                let (title, body) = if report.new_colonies.contains(&news.design_id) {
+                // 灭绝后重新投放的也在 turnover.new_colonies 里（落地前不显示），可它不是新菌落：
+                // eco_sim 把这批菌加回原来那株、事件记作补给，性状和补丁照旧，年报也不把它算作新菌落。
+                // 所以只有年报里的新菌落写“建立了新菌落”，重新投放的写“复活”。
+                // 送到了、年末却死光的不写这些：刚送到的载荷也算结算前的菌量，编排器照样记作灭绝，
+                // 同一处还有一个灭绝气泡讲死因，这里只说送到了、没撑过这一年。
+                let (title, body) = if report.extinctions.contains(&news.design_id) {
+                    (
+                        format!("{name} 着陆"),
+                        format!(
+                            "{} 枚{}着陆，但没能撑过这一年。",
+                            news.landed,
+                            text::tier_zh(news.tier)
+                        ),
+                    )
+                } else if report.new_colonies.contains(&news.design_id) {
                     (
                         format!("{name} 着陆"),
                         format!(
                             "{} 枚{}着陆，建立了新菌落，年末菌量 {biomass:.1}。",
+                            news.landed,
+                            text::tier_zh(news.tier)
+                        ),
+                    )
+                } else if turnover.new_colonies.contains(&news.design_id) {
+                    (
+                        format!("{name} 复活"),
+                        format!(
+                            "{} 枚{}着陆，已灭绝的菌落复活了，沿用原来的性状，年末菌量 {biomass:.1}。",
                             news.landed,
                             text::tier_zh(news.tier)
                         ),
@@ -1050,7 +1124,11 @@ impl Session {
         } else if campaign.launches().is_empty() {
             advice.push(tip(
                 Tone::Info,
-                "点【发射】（L）把设计送上 Rust-1。方舟送达 20 菌量，自带营养基质，着陆当年不受本土菌竞争；探针送达 5 菌量，两成会坠毁。".to_owned(),
+                format!(
+                    "点【发射】（L）把设计送上 Rust-1。方舟送达 {ARK_BIOMASS:.0} 菌量，自带营养基质，\
+                     着陆当年不受本土菌竞争；探针送达 {PROBE_BIOMASS:.0} 菌量，有 {:.0}% 的概率坠毁。",
+                    PROBE_CRASH_CHANCE * 100.0
+                ),
             ));
         }
         let transit = campaign.in_transit().count();
@@ -1096,20 +1174,20 @@ impl Session {
             && planet.temp_c < -30.0
         {
             let burn = text::signed(report.delta.ch4_pct, 1);
-            if planet.temp_c <= eco_sim::atmosphere::ICEBALL_TEMP_C {
+            if planet.temp_c <= ICEBALL_TEMP_C {
                 advice.push(tip(
                     Tone::Bad,
                     format!(
-                        "均温 {:.1}°C，已跌破 -60°C：星球正在冻成冰球，氧气还在烧甲烷（去年 {burn}%）。\
-                         派带【厌氧产甲烷】的细菌把暖气补回来。",
-                        planet.temp_c
+                        "均温 {:.1}°C，已跌破 {ICEBALL_TEMP_C:.0}°C：星球正在冻成冰球，氧气还在烧甲烷（去年 {burn}%）。{}",
+                        planet.temp_c,
+                        iceball_remedy(planet)
                     ),
                 ));
             } else {
                 advice.push(tip(
                     Tone::Warn,
                     format!(
-                        "氧气正在烧掉甲烷（去年 {burn}%），温室效应在减弱。均温跌到 -60°C 星球就会冻成冰球；\
+                        "氧气正在烧掉甲烷（去年 {burn}%），温室效应在减弱。均温跌到 {ICEBALL_TEMP_C:.0}°C 星球就会冻成冰球；\
                          产甲烷的细菌能把暖气补回来。"
                     ),
                 ));
@@ -1138,7 +1216,7 @@ impl Session {
                 Tone::Info,
                 format!(
                     "宜居指数 {:.1}/{HABITABILITY_WIN_THRESHOLD:.0}。最大的短板是{}：现在 {:.1}，目标 {}，这一项还差 {:.1} 分。",
-                    planet.habitability,
+                    shown_habitability(planet.habitability),
                     item.name_zh,
                     item.value,
                     item.target_zh,
@@ -1148,6 +1226,60 @@ impl Session {
         }
         advice
     }
+}
+
+/// 冰球里派什么菌把暖气补回来。冰球线就压在细菌底盘的耐寒下限上，再冷下去，光带产甲烷基因的菌
+/// 按内核的适应度公式越冷活性越低、冻死得越多，产的甲烷赶不上氧气烧掉的。所以按现在的均温
+/// 对照耐寒下限挑配方；下限和基因名都从底盘表、基因表里取。连抗冻配方的下限也跌破了，就不再按
+/// 下限一刀切：过线后还有几度它照样长得起来、产的甲烷压得过烧掉的，这时叫玩家先等一次魔改是错的。
+fn iceball_remedy(planet: &PlanetSnapshot) -> String {
+    let (Some(methanogen), Some(antifreeze)) = (
+        genes::gene_by_id("bac_methanogenesis"),
+        genes::gene_by_id("bac_antifreeze"),
+    ) else {
+        return String::new();
+    };
+    // 耐寒下限 = 底盘加所带基因的增量，和组装菌株时一样逐项相加；
+    // 低于下限后适应度在 TEMP_TOLERANCE_SPAN_C 度内降到 0，不再产气。
+    let plain = genes::chassis(StrainCategory::Bacteria).temp_min + methanogen.temp_min;
+    let hardy = plain + antifreeze.temp_min;
+    let frozen = hardy - TEMP_TOLERANCE_SPAN_C;
+    let recipe = [methanogen.id, antifreeze.id];
+    let temp_c = planet.temp_c;
+    let (methanogen, antifreeze) = (methanogen.name_zh, antifreeze.name_zh);
+    if temp_c >= plain {
+        format!("派带【{methanogen}】的细菌把暖气补回来。")
+    } else if temp_c >= hardy {
+        format!(
+            "光带【{methanogen}】的细菌只耐到 {plain:.0}°C，到 {:.0}°C 就彻底冻僵：\
+             加上【{antifreeze}】再派去把暖气补回来。",
+            plain - TEMP_TOLERANCE_SPAN_C
+        )
+    } else if ark_takes_hold(planet, &recipe) {
+        format!(
+            "带【{methanogen}】+【{antifreeze}】的细菌也只耐到 {hardy:.0}°C，到 {frozen:.0}°C 就彻底冻僵，\
+             好在现在用方舟投下去，落地当年长出来的还比冻死的多：赶紧派去把暖气补回来。"
+        )
+    } else {
+        // 预设基因里没有更耐寒的了，只剩魔改：一次合成能把耐寒下限再压低多少由 bio_ai 的钳制区间定。
+        format!(
+            "带【{methanogen}】+【{antifreeze}】的细菌也只耐到 {hardy:.0}°C，到 {frozen:.0}°C 就彻底冻僵，\
+             现在用方舟投下去，落地当年冻死的就比长出来的多：先用基因魔改把耐寒下限再压低\
+             （一次最多 {:.0}°C），再派去补暖气。",
+            -bio_ai::policy::SYNTHESIS_LIMITS.temp_min.0
+        )
+    }
+}
+
+/// 这套细菌配方现在用一艘方舟投下去，落地那年菌量涨不涨。直接套内核结算那一年的式子：适应度按
+/// 眼下的星球算，方舟落地当年有营养基质、不受本土菌竞争；宿主量只管病毒的容量，细菌用不上。
+fn ark_takes_hold(planet: &PlanetSnapshot, gene_ids: &[&str]) -> bool {
+    genes::assemble_strain("", "", StrainCategory::Bacteria, gene_ids).is_ok_and(|mut spec| {
+        spec.biomass = ARK_BIOMASS;
+        let fitness = Fitness::of(&spec, planet);
+        ecology::step_colony(&spec, &fitness, planet.native_biomass, 0.0, true).biomass_after
+            > spec.biomass
+    })
 }
 
 /// 没有记录位置时，按编号哈希出一个位置。

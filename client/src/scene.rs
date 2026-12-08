@@ -33,6 +33,15 @@ const SKY_RADIUS: f32 = 400.0;
 const AXIAL_TILT: f32 = 0.41;
 /// 平时的自转速度（弧度 / 秒）：约两分钟一圈。
 const BASE_SPIN: f32 = 0.05;
+/// 云层漂移的角速度（弧度 / 秒）。
+const CLOUD_DRIFT: f64 = 0.012;
+/// 交给着色器的动画时间按周期取余：f32 的时间越大越粗，连开几十个小时后动画会先变快、再冻住。
+/// 周期取着色器里各个动画频率的公共周期，回绕时每个动画都正好转满整数圈，画面不跳。
+/// 星球：选中光环 4 rad/s，菌落边缘脉动 1.2 + 活力 rad/s（活力取 0.05 的整数倍），
+/// 都是 0.05 rad/s 的整数倍，公共周期 2π / 0.05 = 40π 秒。
+const PLANET_TIME_WRAP: f64 = 40.0 * std::f64::consts::PI;
+/// 星空：星星闪烁 1 + 3k/255 = (85 + k)/85 rad/s（k = 0..255），公共周期 2π × 85 = 170π 秒。
+const SKY_TIME_WRAP: f64 = 170.0 * std::f64::consts::PI;
 
 const PLANET_SHADER: &str = "embedded://bioneon/shaders/planet.wgsl";
 const ATMOSPHERE_SHADER: &str = "embedded://bioneon/shaders/atmosphere.wgsl";
@@ -251,8 +260,8 @@ pub struct PlanetClock {
     pub boost: f32,
     /// 是否自转。
     pub rotating: bool,
-    /// 场景时间（秒），给着色器做动画。
-    pub time: f32,
+    /// 场景时间（秒），给着色器做动画。用 f64 一直累加，交给着色器时再按周期取余成 f32。
+    pub time: f64,
 }
 
 impl Default for PlanetClock {
@@ -279,7 +288,7 @@ impl PlanetClock {
 
 fn advance_clock(time: Res<Time>, mut clock: ResMut<PlanetClock>) {
     let dt = time.delta_secs();
-    clock.time += dt;
+    clock.time += time.delta_secs_f64();
     let speed = if clock.rotating { BASE_SPIN } else { 0.0 } + clock.boost;
     clock.spin = (clock.spin + dt * speed) % TAU;
     // 加速自然衰减回去。
@@ -412,7 +421,10 @@ struct MaterialAssets<'w> {
 fn update_materials(
     view: Res<PlanetView>,
     clock: Res<PlanetClock>,
-    camera: Query<&GlobalTransform, With<MainCamera>>,
+    // 读 Transform 不读 GlobalTransform：orbit_camera 刚在这条链上把相机挪到这一帧的位置，
+    // GlobalTransform 要到 PostUpdate 才同步，读它拿到的是上一帧的机位，镜头一动边缘辉光就错位。
+    // 相机没有父实体，两者等价。
+    camera: Query<&Transform, With<MainCamera>>,
     planet: Query<&MeshMaterial3d<PlanetMaterial>, With<Planet>>,
     atmosphere: Query<&MeshMaterial3d<AtmosphereMaterial>, With<Atmosphere>>,
     sky: Query<&MeshMaterial3d<SkyMaterial>, With<Sky>>,
@@ -420,10 +432,11 @@ fn update_materials(
 ) {
     let camera_pos = camera
         .single()
-        .map(|transform| transform.translation())
+        .map(|transform| transform.translation)
         .unwrap_or(Vec3::new(0.0, 0.0, 3.4));
     let world_to_local = Mat4::from_quat(clock.rotation().inverse());
-    let sun = sun_direction().extend(clock.time);
+    let sun = sun_direction().extend((clock.time % PLANET_TIME_WRAP) as f32);
+    let sky_sun = sun_direction().extend((clock.time % SKY_TIME_WRAP) as f32);
     let climate = &view.climate;
 
     if let Ok(handle) = planet.single()
@@ -473,7 +486,8 @@ fn update_materials(
         params.haze = view.haze_color().extend(view.haze_density());
         params.clouds = Vec4::new(
             view.cloud_cover(),
-            clock.time * 0.012,
+            // 漂移角只进 sin / cos，按一圈取余不跳。
+            ((clock.time * CLOUD_DRIFT) % std::f64::consts::TAU) as f32,
             (climate.toxin_idx / 100.0).clamp(0.0, 1.0) * 0.6,
             0.0,
         );
@@ -482,7 +496,7 @@ fn update_materials(
     if let Ok(handle) = sky.single()
         && let Some(mut material) = assets.skies.get_mut(&handle.0)
     {
-        material.params.sun = sun;
+        material.params.sun = sky_sun;
         material.params.nebula = Vec4::new(0.02, 0.05, 0.07, 1.0);
     }
 }

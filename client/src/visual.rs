@@ -103,7 +103,8 @@ pub struct Blob {
     pub radius: f32,
     /// 线性颜色。
     pub color: Vec3,
-    /// 活力：0 衰退 ~ 1 繁盛。
+    /// 活力：0 衰退 ~ 1 繁盛。取 0.05 的整数倍：菌落边缘按 1.2 + 活力 rad/s 脉动，
+    /// 着色器的动画时间按 40π 秒回绕（scene.rs 的 `PLANET_TIME_WRAP`），这样回绕时脉动正好转满整数圈。
     pub vigor: f32,
 }
 
@@ -307,6 +308,10 @@ pub fn sync_planet_view(time: Res<Time>, game: Res<Game>, mut view: ResMut<Plane
     view.climate = view.climate.lerp(&target, 1.0 - (-dt * rate).exp());
 
     // 菌落光斑。
+    // 显示值按编号记，而“再来一局”不经过标题画面、新一局的编号又从 S01 数起：
+    // 不是这一局菌落的旧值要扔掉，否则新菌落会带着上一局的菌量，火箭没落地就亮起来。
+    view.shown_biomass
+        .retain(|id, _| campaign.colony(id).is_some());
     let k = 1.0 - (-dt * 2.5).exp();
     let mut blobs = Vec::new();
     let mut colonies: Vec<_> = campaign.colonies().iter().collect();

@@ -836,6 +836,17 @@ pub fn apply_modifiers(spec: &mut StrainSpec, modifiers: &StrainModifiers) {
     spec.mutation_risk = (spec.mutation_risk + modifiers.mutation_risk).clamp(0.0, 1.0);
 }
 
+/// 宜居指数按一位小数（`{:.1}`）显示时用的值。没过胜利线、离线又不到半格的值会四舍五入成
+/// 胜利线本身（79.96 写成 80.0），紧挨着“未达胜利线”自相矛盾；这一小段压到线下一格。
+/// 其余的值原样返回，和直接 `{:.1}` 显示的一样，所以各个界面只要都经过这里就对得上。
+pub fn shown_habitability(value: f64) -> f64 {
+    if value < HABITABILITY_WIN_THRESHOLD {
+        value.min(HABITABILITY_WIN_THRESHOLD - 0.1)
+    } else {
+        value
+    }
+}
+
 fn event(
     turn: u32,
     source_module: SourceModule,
@@ -854,30 +865,37 @@ fn event(
 
 fn ending_event(turn: u32, ending: Ending) -> WorldEvent {
     match ending {
+        // 和期满一样保留一位小数：取整会把 80.6 写成 81，和 HUD、结局画面上的 80.6 对不上。
+        // 胜利时的值已经过线，进位也不会让它和胜利线自相矛盾，不用经过 shown_habitability。
         Ending::Terraformed { habitability, .. } => event(
             turn,
             SourceModule::Orchestrator,
             ENDING_WEIGHT,
             format!(
-                "Project concluded in year {turn}: habitability reached {habitability:.0}, the planet is declared habitable."
+                "Project concluded in year {turn}: habitability reached {habitability:.1}, the planet is declared habitable."
             ),
-            format!("第 {turn} 年宜居指数达到 {habitability:.0}：星球宣告宜居，改造工程完成"),
+            format!("第 {turn} 年宜居指数达到 {habitability:.1}：星球宣告宜居，改造工程完成"),
         ),
         Ending::Deadline {
             habitability,
             best_habitability,
-        } => event(
-            turn,
-            SourceModule::Orchestrator,
-            ENDING_WEIGHT,
+        } => {
             // 和 HUD、结局画面一样保留一位小数：取整会把 79.6 写成 80，紧挨着“未达胜利线”。
-            format!(
-                "The {MVP_TOTAL_TURNS}-year project window closed with habitability {habitability:.1} (best {best_habitability:.1})."
-            ),
-            format!(
-                "{MVP_TOTAL_TURNS} 年项目期满：宜居指数 {habitability:.1}（最高 {best_habitability:.1}），未达胜利线"
-            ),
-        ),
+            // 一位小数也会把 79.96 进位成 80.0，所以和它们一样经过 shown_habitability。
+            let shown = shown_habitability(habitability);
+            let best = shown_habitability(best_habitability);
+            event(
+                turn,
+                SourceModule::Orchestrator,
+                ENDING_WEIGHT,
+                format!(
+                    "The {MVP_TOTAL_TURNS}-year project window closed with habitability {shown:.1} (best {best:.1})."
+                ),
+                format!(
+                    "{MVP_TOTAL_TURNS} 年项目期满：宜居指数 {shown:.1}（最高 {best:.1}），未达胜利线"
+                ),
+            )
+        }
     }
 }
 

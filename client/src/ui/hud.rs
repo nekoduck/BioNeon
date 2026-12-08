@@ -1,17 +1,25 @@
 //! 主界面 HUD：顶部目标进度、左侧星球体征、右侧在轨菌群、底部新闻条与操作，
 //! 以及浮在星球上的气泡、火箭过场和通知。
 
+use std::sync::Arc;
+
 use bevy::prelude::Vec3;
 use bevy_egui::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, Id, Layout, Order, Pos2, Rect,
-    RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, pos2, vec2,
+    RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
 };
 use contracts::{HABITABILITY_WIN_THRESHOLD, PayloadTier, PlanetSnapshot};
-use eco_sim::planet::habitability_checklist;
-use orchestrator::{PatchSource, Phase};
+use eco_sim::atmosphere::{
+    ICEBALL_TEMP_C, O2_PRODUCTION_CEILING, OZONE_K_O2, RADIATION_UNSHIELDED,
+};
+use eco_sim::engine::SOIL_MAX;
+use eco_sim::planet::{
+    O2_BAND_PCT, RADIATION_MAX, SOIL_MIN, TEMP_BAND_C, TOXIN_MAX, habitability_checklist,
+};
+use orchestrator::{PatchSource, shown_habitability};
 
 use super::{Frame, try_advance};
-use crate::session::{MarkerKind, Modal, RocketFx, Session, Settings, Tone};
+use crate::session::{Marker, MarkerKind, Modal, RocketFx, Session, Settings, Tone};
 use crate::text;
 use crate::theme::{
     self, body, bold, brackets, category_color, display, hud_frame, meter, neon_button, palette::*,
@@ -32,11 +40,15 @@ pub fn draw(frame: &Frame, session: &mut Session, settings: &Settings, view: &mu
     habitability_gauge(frame, session, screen);
     top_right(frame, session, view);
     vitals(frame, session, screen);
-    colonies(frame, session, screen);
+    // 参谋提示先画，量出它的顶边：它在右下角、比右栏还宽，右栏的菌群列表要停在它上面。
+    let advisor_top = if settings.hints {
+        let visible = session.modal == Modal::None && session.turnover.is_none();
+        advisor(frame, session, screen, visible)
+    } else {
+        None
+    };
+    colonies(frame, session, screen, advisor_top);
     bottom_bar(frame, session, screen);
-    if settings.hints && session.modal == Modal::None && session.turnover.is_none() {
-        advisor(frame, session, screen);
-    }
     turnover_banner(frame, session, screen);
     toasts(frame, session, screen);
 }
@@ -135,9 +147,12 @@ fn habitability_gauge(frame: &Frame, session: &Session, screen: Rect) {
                     );
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.label(
-                            RichText::new(format!("{:.1}", planet.habitability))
-                                .font(display(30.0))
-                                .color(habitability_color(planet.habitability)),
+                            RichText::new(format!(
+                                "{:.1}",
+                                shown_habitability(planet.habitability)
+                            ))
+                            .font(display(30.0))
+                            .color(habitability_color(planet.habitability)),
                         );
                         if let Some(delta) = last_delta {
                             ui.label(trend(delta, Some(true), 1));
@@ -192,14 +207,18 @@ fn habitability_gauge(frame: &Frame, session: &Session, screen: Rect) {
                 painter.text(
                     pos2(win_x, rect.bottom() + 5.0),
                     Align2::CENTER_TOP,
-                    "胜利线 80",
+                    format!("胜利线 {HABITABILITY_WIN_THRESHOLD:.0}"),
                     body(11.0),
                     AMBER,
                 );
                 ui.add_space(14.0);
                 response.on_hover_ui(|ui| {
-                    ui.label(RichText::new("宜居指数 = 五项达标度 × 权重").font(bold(13.0)));
-                    for item in habitability_checklist(planet) {
+                    let checklist = habitability_checklist(planet);
+                    ui.label(
+                        RichText::new(format!("宜居指数 = {} 项达标度 × 权重", checklist.len()))
+                            .font(bold(13.0)),
+                    );
+                    for item in checklist {
                         ui.label(format!(
                             "{}  {:.1}/{:.0}  （目标 {}）",
                             item.name_zh,
@@ -208,7 +227,10 @@ fn habitability_gauge(frame: &Frame, session: &Session, screen: Rect) {
                             item.target_zh
                         ));
                     }
-                    ui.label(RichText::new(format!("历史最高 {best:.1}")).color(DIM));
+                    ui.label(
+                        RichText::new(format!("历史最高 {:.1}", shown_habitability(best)))
+                            .color(DIM),
+                    );
                 });
             });
             brackets(ui, inner.response.rect, NEON.gamma_multiply(0.5));
@@ -269,7 +291,7 @@ struct Vital {
     good_if_up: Option<bool>,
     met: Option<bool>,
     score: Option<(f64, f64)>,
-    help: &'static str,
+    help: String,
 }
 
 fn vitals_of(planet: &PlanetSnapshot, previous: Option<&PlanetSnapshot>) -> Vec<Vital> {
@@ -287,6 +309,8 @@ fn vitals_of(planet: &PlanetSnapshot, previous: Option<&PlanetSnapshot>) -> Vec<
     let (toxin_met, toxin_score, toxin_weight) = item(2);
     let (rad_met, rad_score, rad_weight) = item(3);
     let (soil_met, soil_score, soil_weight) = item(4);
+    // 臭氧屏蔽是双曲线，不是“每多一截氧气减半”：把 eco_sim 的屏蔽公式倒过来，算辐射压到达标线要多少氧气。
+    let o2_for_radiation = OZONE_K_O2 * (RADIATION_UNSHIELDED / RADIATION_MAX - 1.0);
     vec![
         Vital {
             name: "温度",
@@ -294,11 +318,14 @@ fn vitals_of(planet: &PlanetSnapshot, previous: Option<&PlanetSnapshot>) -> Vec<
             value: planet.temp_c,
             delta: delta(|p| p.temp_c),
             range: (-80.0, 50.0),
-            band: Some((5.0, 30.0)),
-            good_if_up: Some(planet.temp_c < 17.5),
+            band: Some(TEMP_BAND_C),
+            good_if_up: Some(planet.temp_c < (TEMP_BAND_C.0 + TEMP_BAND_C.1) / 2.0),
             met: Some(temp_met),
             score: Some((temp_score, temp_weight)),
-            help: "温室效应主要靠甲烷，其次是二氧化碳；冰盖越大反照率越高、越冷。均温跌到 -60°C 星球冻成冰球。",
+            help: format!(
+                "温室效应主要靠甲烷，其次是二氧化碳；冰盖越大反照率越高、越冷。\
+                 均温跌到 {ICEBALL_TEMP_C:.0}°C 星球冻成冰球。"
+            ),
         },
         Vital {
             name: "氧气",
@@ -306,11 +333,14 @@ fn vitals_of(planet: &PlanetSnapshot, previous: Option<&PlanetSnapshot>) -> Vec<
             value: planet.o2_pct,
             delta: delta(|p| p.o2_pct),
             range: (0.0, 30.0),
-            band: Some((16.0, 24.0)),
-            good_if_up: Some(planet.o2_pct < 20.0),
+            band: Some(O2_BAND_PCT),
+            good_if_up: Some(planet.o2_pct < (O2_BAND_PCT.0 + O2_BAND_PCT.1) / 2.0),
             met: Some(o2_met),
             score: Some((o2_score, o2_weight)),
-            help: "产氧的菌按菌量释放氧气；氧气会和甲烷反应把它烧掉（大氧化）。氧气越多臭氧越厚、辐射越低；到 28% 光合产氧停止。",
+            help: format!(
+                "产氧的菌按菌量释放氧气；氧气会和甲烷反应把它烧掉（大氧化）。\
+                 氧气越多臭氧越厚、辐射越低；到 {O2_PRODUCTION_CEILING:.0}% 光合产氧停止。"
+            ),
         },
         Vital {
             name: "毒素",
@@ -318,11 +348,11 @@ fn vitals_of(planet: &PlanetSnapshot, previous: Option<&PlanetSnapshot>) -> Vec<
             value: planet.toxin_idx,
             delta: delta(|p| p.toxin_idx),
             range: (0.0, 100.0),
-            band: Some((0.0, 20.0)),
+            band: Some((0.0, TOXIN_MAX)),
             good_if_up: Some(false),
             met: Some(toxin_met),
             score: Some((toxin_score, toxin_weight)),
-            help: "硫氧化细菌、降解真菌按菌量降毒；毒素浓度越低，降得越慢。",
+            help: "硫氧化细菌、降解真菌按菌量降毒；毒素浓度越低，降得越慢。".into(),
         },
         Vital {
             name: "辐射",
@@ -330,11 +360,15 @@ fn vitals_of(planet: &PlanetSnapshot, previous: Option<&PlanetSnapshot>) -> Vec<
             value: planet.radiation_idx,
             delta: delta(|p| p.radiation_idx),
             range: (0.0, 100.0),
-            band: Some((0.0, 25.0)),
+            band: Some((0.0, RADIATION_MAX)),
             good_if_up: Some(false),
             met: Some(rad_met),
             score: Some((rad_score, rad_weight)),
-            help: "没有臭氧层时地表辐射约 82。氧气每多约 7%，辐射降到一半左右。菌株的抗辐射阈值低于辐射就会受损。",
+            help: format!(
+                "氧气形成臭氧层、挡住辐射：地表辐射 = {RADIATION_UNSHIELDED:.1} ÷ (1 + 氧气% ÷ {OZONE_K_O2:.1})。\
+                 氧气 {OZONE_K_O2:.1}% 时辐射降到一半，再往上降得越来越慢，\
+                 要到约 {o2_for_radiation:.1}% 才降到达标线 {RADIATION_MAX:.0}。菌株的抗辐射阈值低于辐射就会受损。"
+            ),
         },
         Vital {
             name: "土壤",
@@ -342,11 +376,11 @@ fn vitals_of(planet: &PlanetSnapshot, previous: Option<&PlanetSnapshot>) -> Vec<
             value: planet.soil_fertility,
             delta: delta(|p| p.soil_fertility),
             range: (0.0, 100.0),
-            band: Some((40.0, 100.0)),
+            band: Some((SOIL_MIN, SOIL_MAX)),
             good_if_up: Some(true),
             met: Some(soil_met),
             score: Some((soil_score, soil_weight)),
-            help: "风化造土的真菌按菌量造土，越接近 100 越慢。",
+            help: format!("风化造土的真菌按菌量造土，越接近 {SOIL_MAX:.0} 越慢。"),
         },
         Vital {
             name: "甲烷",
@@ -358,7 +392,7 @@ fn vitals_of(planet: &PlanetSnapshot, previous: Option<&PlanetSnapshot>) -> Vec<
             good_if_up: None,
             met: None,
             score: None,
-            help: "星球的“暖气”：主要的温室气体。产甲烷的菌会补充它，被氧气烧掉后气温会下滑。不计入宜居指数。",
+            help: "星球的“暖气”：主要的温室气体。产甲烷的菌会补充它，被氧气烧掉后气温会下滑。不计入宜居指数。".into(),
         },
         Vital {
             name: "本土菌",
@@ -370,7 +404,7 @@ fn vitals_of(planet: &PlanetSnapshot, previous: Option<&PlanetSnapshot>) -> Vec<
             good_if_up: None,
             met: None,
             score: None,
-            help: "厌氧的本土微生物，会和外来细菌、真菌抢地盘（真菌最怕它）。氧气升高会毒死它们；抗生素真菌、裂解病毒能压制它们，病毒也靠它们当宿主。",
+            help: "厌氧的本土微生物，会和外来细菌、真菌抢地盘（真菌最怕它）。氧气升高会毒死它们；抗生素真菌、裂解病毒能压制它们，病毒也靠它们当宿主。".into(),
         },
     ]
 }
@@ -460,7 +494,13 @@ fn vitals(frame: &Frame, session: &Session, screen: Rect) {
 
 // ───────────────────────── 右栏：在轨菌群 ─────────────────────────
 
-fn colonies(frame: &Frame, session: &mut Session, screen: Rect) {
+/// 右栏菌群和它下面的参谋提示之间的空隙。
+const ADVISOR_GAP: f32 = 12.0;
+/// 给参谋提示让位时，菌群滚动区至少留这么高（大约一张卡片）；窗口再矮就只好叠着。
+const COLONY_SCROLL_MIN: f32 = 100.0;
+
+/// `advisor_top`：参谋提示的顶边（弹窗、过场期间暂时收起时也有），没有提示时为 `None`。
+fn colonies(frame: &Frame, session: &mut Session, screen: Rect, advisor_top: Option<f32>) {
     let width = column_width(screen);
     let max_height = (screen.height() - 112.0 - 110.0).max(200.0);
     let now = frame.now;
@@ -481,6 +521,18 @@ fn colonies(frame: &Frame, session: &mut Session, screen: Rect) {
                 ui.horizontal(|ui| {
                     theme::section(ui, &format!("在轨菌群 · {alive}/{total}"));
                 });
+                // 参谋提示出现时，列表停在它上面：提示比这一栏宽，关掉弹窗后又总浮在上层，
+                // 不让开的话，滚到底的最后几张卡片和在途火箭、待生效补丁、判定进度都被它盖住。
+                let max_height = match advisor_top {
+                    Some(top) => {
+                        let room = top
+                            - ADVISOR_GAP
+                            - ui.cursor().top()
+                            - hud_frame().total_margin().bottom;
+                        max_height.min(room.max(COLONY_SCROLL_MIN))
+                    }
+                    None => max_height,
+                };
                 // Area 只给内容上一帧的大小：设下限，内容变多时滚动区才长得开（再按内容收缩）。
                 ScrollArea::vertical()
                     .max_height(max_height)
@@ -670,6 +722,20 @@ fn jobs_status(ui: &mut Ui, session: &Session, now: f64) {
 
 // ───────────────────────── 底栏 ─────────────────────────
 
+/// 底栏按钮的尺寸。新闻条的宽度按它们排完剩下的地方算，改尺寸只改这里。
+const WORKSHOP_BUTTON: Vec2 = vec2(132.0, 36.0);
+const LAUNCH_BUTTON: Vec2 = vec2(118.0, 36.0);
+const END_TURN_BUTTON: Vec2 = vec2(158.0, 38.0);
+/// 新闻条后面在部件间距之外再多留的空。
+const TICKER_GAP: f32 = 8.0;
+/// “推进一年”和自动开关之间在部件间距之外再多留的空。
+const AUTO_GAP: f32 = 6.0;
+/// 自动推进开关的两种文字。
+const AUTO_ON: &str = "自动 ■";
+const AUTO_OFF: &str = "自动 ▶▶";
+/// 新闻条窄过这个宽度就只露得出几个字，不如不画，把地方让给按钮。
+const TICKER_MIN_WIDTH: f32 = 160.0;
+
 fn bottom_bar(frame: &Frame, session: &mut Session, screen: Rect) {
     let height = 58.0;
     let now = frame.now;
@@ -683,33 +749,45 @@ fn bottom_bar(frame: &Frame, session: &mut Session, screen: Rect) {
                 ui.set_width(width - 24.0);
                 ui.set_height(height - 20.0);
                 ui.horizontal_centered(|ui| {
-                    // 新闻条。
-                    let ticker_width = (width * 0.42).max(260.0);
-                    news_ticker(ui, session, ticker_width, now);
-                    ui.add_space(8.0);
-                    let planning = session.campaign.phase() == Phase::Planning;
+                    // 新闻条只用按钮排完剩下的宽度，窄了就不画。右边那组从右往左排、不看左边还剩多少：
+                    // 窄窗口或界面放大时它会压到发射台上，后画的自动开关抢走点击，一点就开始连续推进。
+                    // 每个部件后面跟一个部件间距；自动开关按两种文字里宽的那种预留，切换时新闻条不跟着伸缩。
+                    let spacing = ui.spacing().item_spacing.x;
+                    let auto_width = theme::tab_button_size(ui, AUTO_ON)
+                        .x
+                        .max(theme::tab_button_size(ui, AUTO_OFF).x);
+                    let left = WORKSHOP_BUTTON.x + spacing + LAUNCH_BUTTON.x + spacing;
+                    let right = END_TURN_BUTTON.x + spacing + AUTO_GAP + auto_width;
+                    // 新闻条全让出来按钮也排不下时（窄窗口配上大号界面），自动开关就不画，见 end_turn。
+                    let controls_fit = ui.available_width() >= left + right;
+                    let room = ui.available_width() - left - right - (spacing + TICKER_GAP);
+                    let ticker_width = (width * 0.42).max(260.0).min(room);
+                    if ticker_width >= TICKER_MIN_WIDTH {
+                        news_ticker(ui, session, ticker_width, now);
+                        ui.add_space(TICKER_GAP);
+                    }
                     let over = session.campaign.is_over();
-                    if neon_button(ui, "基因工坊  G", NEON, !over, vec2(132.0, 36.0)).clicked()
-                    {
+                    if neon_button(ui, "基因工坊  G", NEON, !over, WORKSHOP_BUTTON).clicked() {
                         session.modal = Modal::Workshop;
                     }
-                    let can_launch = planning && !session.campaign.designs().is_empty();
-                    let launch = neon_button(ui, "发射台  L", CYAN, can_launch, vec2(118.0, 36.0));
+                    let blocked = session.launch_blocked();
+                    let empty = session.campaign.designs().is_empty();
+                    let can_launch = blocked.is_none() && !empty;
+                    let launch = neon_button(ui, "发射台  L", CYAN, can_launch, LAUNCH_BUTTON);
                     if launch.clicked() {
                         session.modal = Modal::Launch;
                     }
                     if !can_launch {
-                        // 结局先说：那时没有判定要等，基因工坊也关门了，后两句都不成立。
-                        launch.on_hover_text(if over {
-                            "本局已经结束，不能再发射。"
-                        } else if session.campaign.designs().is_empty() {
+                        // 结局之后基因工坊也关门了，不能再叫玩家去登记设计；除此之外设计库空着先说这个。
+                        // 其余的原因和发射台、设计库卡片上的是同一句。
+                        launch.on_hover_text(if empty && !over {
                             "设计库是空的：先去基因工坊登记一份设计。"
                         } else {
-                            "演化判定回来之前不能发射。"
+                            blocked.unwrap_or_default()
                         });
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        end_turn(ui, session, now);
+                        end_turn(ui, session, now, controls_fit);
                     });
                 });
             });
@@ -743,8 +821,14 @@ fn news_ticker(ui: &mut Ui, session: &mut Session, width: f32, now: f64) {
         .collect();
     if items.is_empty() {
         items.push("RUST-1 轨道指挥中心上线".to_owned());
-        items.push("地表均温 -45°C，大气以甲烷为主，辐射强烈".to_owned());
-        items.push("二十年内把宜居指数推到 80，人类就能移民".to_owned());
+        items.push(format!(
+            "地表均温 {:.0}°C，大气以甲烷为主，辐射强烈",
+            session.campaign.planet().temp_c
+        ));
+        items.push(format!(
+            "{} 年内把宜居指数推到 {HABITABILITY_WIN_THRESHOLD:.0}，人类就能移民",
+            session.campaign.total_turns()
+        ));
     }
     let line = items.join("     ◆     ");
     let galley = painter.layout_no_wrap(line, body(13.0), INK);
@@ -765,9 +849,10 @@ fn news_ticker(ui: &mut Ui, session: &mut Session, width: f32, now: f64) {
         .on_hover_text("点开星球档案，查看完整事件日志");
 }
 
-fn end_turn(ui: &mut Ui, session: &mut Session, now: f64) {
+/// `controls_fit`：底栏排得下全部按钮。
+fn end_turn(ui: &mut Ui, session: &mut Session, now: f64, controls_fit: bool) {
     if session.campaign.is_over() {
-        if neon_button(ui, "查看结局", VIOLET, true, vec2(158.0, 38.0)).clicked() {
+        if neon_button(ui, "查看结局", VIOLET, true, END_TURN_BUTTON).clicked() {
             session.modal = Modal::Ending;
         }
         return;
@@ -784,16 +869,21 @@ fn end_turn(ui: &mut Ui, session: &mut Session, now: f64) {
             Some(reason),
         ),
     };
-    let response = neon_button(ui, label, AMBER, enabled, vec2(158.0, 38.0));
+    let response = neon_button(ui, label, AMBER, enabled, END_TURN_BUTTON);
     if response.clicked() {
         try_advance(session, now);
     }
     response.on_hover_text(reason.unwrap_or("结算这一年（空格）"));
-    ui.add_space(6.0);
+    // 排不下时这一组照样从右往左排、越过左边界：自动开关会压在发射台上、抢走那里的点击，
+    // 一点就开始连续推进，所以不画它。已经开着时照画，玩家随时关得掉。
+    if !controls_fit && !session.auto_advance {
+        return;
+    }
+    ui.add_space(AUTO_GAP);
     let auto_label = if session.auto_advance {
-        "自动 ■"
+        AUTO_ON
     } else {
-        "自动 ▶▶"
+        AUTO_OFF
     };
     if tab_button(ui, auto_label, session.auto_advance, AMBER)
         .on_hover_text("连续推进，直到出现突变、灭绝或结局才停下")
@@ -805,13 +895,25 @@ fn end_turn(ui: &mut Ui, session: &mut Session, now: f64) {
 
 // ───────────────────────── 参谋提示 ─────────────────────────
 
-fn advisor(frame: &Frame, session: &Session, screen: Rect) {
-    let Some(advice) = session.advice().into_iter().next() else {
-        return;
-    };
+/// 参谋提示的底边离屏幕底边的距离（让出底栏）。
+const ADVISOR_LIFT: f32 = 88.0;
+
+/// 画参谋提示，返回它的顶边；没有提示可给时什么也不画，返回 `None`。
+/// `visible` 为假（弹窗、过场期间）时提示只是暂时收起：不画，顶边按它上次画出来的高度算。
+fn advisor(frame: &Frame, session: &Session, screen: Rect, visible: bool) -> Option<f32> {
+    let advice = session.advice().into_iter().next()?;
+    let id = Id::new("hud_advisor");
+    if !visible {
+        // 收起时右栏照样给它让位：右栏一变高，egui 就把滚动位置夹进变高的视口，
+        // 关掉弹窗、看完年报后，原本滚到底的最后几行又落回视口下面。
+        return frame
+            .ctx
+            .memory(|memory| memory.area_rect(id))
+            .map(|rect| screen.bottom() - ADVISOR_LIFT - rect.height());
+    }
     let width = (screen.width() * 0.3).clamp(300.0, 440.0);
-    egui::Area::new(Id::new("hud_advisor"))
-        .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -88.0))
+    let shown = egui::Area::new(id)
+        .anchor(Align2::RIGHT_BOTTOM, vec2(-16.0, -ADVISOR_LIFT))
         .order(Order::Middle)
         .movable(false)
         .interactable(false)
@@ -829,6 +931,9 @@ fn advisor(frame: &Frame, session: &Session, screen: Rect) {
                 ui.label(RichText::new(advice.text).font(body(13.0)).color(INK));
             });
         });
+    // 用这一帧的高度从锚点往上量，不直接取返回的位置：提示换了行数、或第一次出现时，
+    // egui 这一帧还按上一帧的尺寸摆它。
+    Some(screen.bottom() - ADVISOR_LIFT - shown.response.rect.height())
 }
 
 // ───────────────────────── 通知 ─────────────────────────
@@ -946,6 +1051,32 @@ fn marker_tone(kind: MarkerKind) -> Tone {
     }
 }
 
+/// 名牌图钉画出来的半径。
+const PIN_RADIUS: f32 = 3.0;
+/// 指针离图钉这么近就算指着它：图钉只有几个像素，不放宽很难点中。
+const PIN_REACH: f32 = 26.0;
+
+/// 星球上的一块菌落名牌，先摆好位置，定下指针指着哪一块再画。
+struct ColonyTag<'a> {
+    id: &'a str,
+    /// 图钉。
+    pos: Pos2,
+    label_pos: Pos2,
+    color: Color32,
+    text: String,
+    /// 没高亮时的排版。
+    plain: Arc<egui::Galley>,
+    /// 命中区：没高亮时的底板。
+    hit: Rect,
+}
+
+/// 指针指着的星球叠加层元素：一块菌落名牌（连同它的图钉），或者一个信号气泡（`Session::markers` 里的下标）。
+#[derive(Clone, Copy)]
+enum Pick<'a> {
+    Colony(&'a str),
+    Marker(usize),
+}
+
 fn overlay(frame: &Frame, session: &mut Session) {
     let Some(projector) = &frame.projector else {
         return;
@@ -960,9 +1091,9 @@ fn overlay(frame: &Frame, session: &mut Session) {
     let clicked = frame.ctx.input(|input| input.pointer.primary_clicked());
     let modal_open = session.modal != Modal::None;
 
-    // 菌落名牌。
-    let mut hovered_colony: Option<String> = None;
-    let mut clicked_colony: Option<String> = None;
+    // 菌落名牌。先把每块名牌摆好，和气泡一起挑出指针指着的那一个，再画。
+    let tag_rect =
+        |label_pos: Pos2, size: Vec2| Rect::from_min_size(label_pos, size).expand2(vec2(5.0, 2.0));
     let colonies: Vec<_> = session
         .campaign
         .colonies()
@@ -977,6 +1108,7 @@ fn overlay(frame: &Frame, session: &mut Session) {
             )
         })
         .collect();
+    let mut tags = Vec::new();
     for (id, name, category, biomass) in &colonies {
         if session
             .turnover
@@ -991,26 +1123,96 @@ fn overlay(frame: &Frame, session: &mut Session) {
         if !facing {
             continue;
         }
-        let color = category_color(*category);
-        let hot = pointer.is_some_and(|p| p.distance(pos) < 26.0) && !over_ui && !modal_open;
-        let highlight = hot || session.selected_colony.as_deref() == Some(id.as_str());
-        painter.circle_filled(pos, 3.0, color);
         let label_pos = pos + vec2(10.0, -16.0);
-        painter.line_segment(
-            [pos, label_pos + vec2(-2.0, 8.0)],
-            Stroke::new(1.0, color.gamma_multiply(0.6)),
-        );
         let text = format!("{name}  {biomass:.0}");
-        let galley = painter.layout_no_wrap(
+        let plain = painter.layout_no_wrap(text.clone(), bold(11.5), INK.gamma_multiply(0.85));
+        // 名牌看着就能点，底板也算命中区。底板按没高亮时的大小算：
+        // 高亮会把名牌放大，命中区跟着变的话，指针停在边缘时高亮会一闪一闪。
+        let hit = tag_rect(label_pos, plain.size());
+        tags.push(ColonyTag {
+            id,
+            pos,
+            label_pos,
+            color: category_color(*category),
             text,
-            bold(if highlight { 13.0 } else { 11.5 }),
-            if highlight {
-                Color32::WHITE
-            } else {
-                INK.gamma_multiply(0.85)
-            },
+            plain,
+            hit,
+        });
+    }
+
+    // 信号气泡。
+    // 气泡浮在落点上方，按编号错开节奏上下浮动，刚冒出来时由小变大：返回圆心、冒出来的进度和半径。
+    let bubble = |marker: &Marker, base: Pos2| {
+        let appear = (((now - marker.born) as f32) / 0.35).clamp(0.0, 1.0);
+        let bob = (now as f32 * 2.2 + marker.id as f32).sin() * 3.0;
+        (base + vec2(0.0, -26.0 + bob), appear, 13.0 * appear)
+    };
+    // 点破的不算。
+    let live: Vec<(usize, Pos2, f32)> = session
+        .markers
+        .iter()
+        .enumerate()
+        .filter(|(_, marker)| marker.popped.is_none())
+        .filter_map(|(index, marker)| {
+            let (base, facing) = projector.project(marker.local, 0.03)?;
+            let (pos, _, radius) = bubble(marker, base);
+            facing.then_some((index, pos, radius))
+        })
+        .collect();
+
+    // 名牌、图钉和气泡一起挑，只挑出一个。感应圈会互相叠着：名牌和名牌、气泡和气泡（同一处的气泡
+    // 只错开一点，界面放大、镜头拉远、靠近星球边缘时挨得更近），还有气泡和名牌：落地、补丁、突变的气泡
+    // 就浮在菌落图钉正上方，圆盘压着名牌的左上角，下半截也在图钉的感应圈里。各挑各的话几个一起亮，
+    // 点下去却只认其中一个，其余的白亮着，名牌和星球上的光圈许诺的窗口也打不开。
+    // 先看直接压在指针下的：气泡画在名牌上面，先看气泡，再看名牌和图钉，同类里后画的盖在上面、从后往前找；
+    // 都不在指针下才看感应圈：气泡的圈只比圆盘宽一点，先看它，最后是图钉四周放宽的那一圈，各挑离指针最近的。
+    let pick = pointer.filter(|_| !over_ui && !modal_open).and_then(|p| {
+        live.iter()
+            .rev()
+            .find(|(_, pos, radius)| p.distance(*pos) <= *radius)
+            .map(|&(index, ..)| Pick::Marker(index))
+            .or_else(|| {
+                tags.iter()
+                    .rev()
+                    .find(|tag| tag.hit.contains(p) || tag.pos.distance(p) <= PIN_RADIUS)
+                    .map(|tag| Pick::Colony(tag.id))
+            })
+            .or_else(|| {
+                live.iter()
+                    .filter(|(_, pos, radius)| p.distance(*pos) < radius + 4.0)
+                    .min_by(|a, b| p.distance(a.1).total_cmp(&p.distance(b.1)))
+                    .map(|&(index, ..)| Pick::Marker(index))
+            })
+            .or_else(|| {
+                tags.iter()
+                    .filter(|tag| tag.pos.distance(p) < PIN_REACH)
+                    .min_by(|a, b| a.pos.distance(p).total_cmp(&b.pos.distance(p)))
+                    .map(|tag| Pick::Colony(tag.id))
+            })
+    });
+    let target = match pick {
+        Some(Pick::Colony(id)) => Some(id),
+        _ => None,
+    };
+    let hot_marker = match pick {
+        Some(Pick::Marker(index)) => Some(index),
+        _ => None,
+    };
+
+    for tag in tags {
+        let highlight =
+            target == Some(tag.id) || session.selected_colony.as_deref() == Some(tag.id);
+        painter.circle_filled(tag.pos, PIN_RADIUS, tag.color);
+        painter.line_segment(
+            [tag.pos, tag.label_pos + vec2(-2.0, 8.0)],
+            Stroke::new(1.0, tag.color.gamma_multiply(0.6)),
         );
-        let bg = Rect::from_min_size(label_pos, galley.size()).expand2(vec2(5.0, 2.0));
+        let galley = if highlight {
+            painter.layout_no_wrap(tag.text, bold(13.0), Color32::WHITE)
+        } else {
+            tag.plain
+        };
+        let bg = tag_rect(tag.label_pos, galley.size());
         painter.rect_filled(
             bg,
             CornerRadius::same(3),
@@ -1021,20 +1223,15 @@ fn overlay(frame: &Frame, session: &mut Session) {
             CornerRadius::same(3),
             Stroke::new(
                 1.0,
-                color.gamma_multiply(if highlight { 0.9 } else { 0.35 }),
+                tag.color.gamma_multiply(if highlight { 0.9 } else { 0.35 }),
             ),
             StrokeKind::Inside,
         );
-        painter.galley(label_pos, galley, INK);
-        if hot {
-            hovered_colony = Some(id.clone());
-            if clicked {
-                clicked_colony = Some(id.clone());
-            }
-        }
+        painter.galley(tag.label_pos, galley, INK);
     }
+    let hovered_colony = target.map(str::to_owned);
+    let clicked_colony = target.filter(|_| clicked).map(str::to_owned);
 
-    // 信号气泡。
     let mut popped: Option<usize> = None;
     for (index, marker) in session.markers.iter().enumerate() {
         let Some((base, facing)) = projector.project(marker.local, 0.03) else {
@@ -1044,10 +1241,10 @@ fn overlay(frame: &Frame, session: &mut Session) {
             continue;
         }
         let (color, glyph) = marker_style(marker.kind);
-        let age = (now - marker.born) as f32;
         if let Some(when) = marker.popped {
-            // 点破的爆开动画。
-            let t = ((now - when) / 0.6) as f32;
+            // 点破的爆开动画。放完的气泡由 Session::tick 每帧清掉，这里再兜一道底：
+            // 进度一过 1，下面的线宽和颜色系数就成了负数。
+            let t = (((now - when) / 0.6) as f32).min(1.0);
             let radius = 14.0 + 30.0 * t;
             painter.circle_stroke(
                 base + vec2(0.0, -26.0),
@@ -1056,12 +1253,8 @@ fn overlay(frame: &Frame, session: &mut Session) {
             );
             continue;
         }
-        let appear = (age / 0.35).clamp(0.0, 1.0);
-        let bob = (now as f32 * 2.2 + marker.id as f32).sin() * 3.0;
-        let pos = base + vec2(0.0, -26.0 + bob);
-        let radius = 13.0 * appear;
-        let hot =
-            pointer.is_some_and(|p| p.distance(pos) < radius + 4.0) && !over_ui && !modal_open;
+        let (pos, appear, radius) = bubble(marker, base);
+        let hot = hot_marker == Some(index);
         painter.line_segment(
             [base, pos + vec2(0.0, radius)],
             Stroke::new(1.0, color.gamma_multiply(0.5)),
@@ -1142,22 +1335,31 @@ fn draw_rocket(
         // 从高轨俯冲到着陆点：高度按 (1-t)^1.6 下降，同时绕着陆点略微偏转。
         let t = t as f32;
         let height = ROCKET_ALTITUDE * (1.0 - t).powf(1.6);
-        let samples: Vec<Pos2> = (0..=12)
-            .filter_map(|step| {
+        // 界面层叠在整个 3D 画面上面，被星球挡住的点要自己剔掉，否则飞向远侧的火箭会画在星球正面、
+        // 落在正面某处后凭空消失。轨迹按看得见的几段分开画，不隔着星球把两段连起来。
+        let samples: Vec<Option<Pos2>> = (0..=12)
+            .map(|step| {
                 let s = (t - step as f32 * 0.035).max(0.0);
                 let h = ROCKET_ALTITUDE * (1.0 - s).powf(1.6);
+                let local = swirl(rocket.site, s);
                 projector
-                    .project(swirl(rocket.site, s), h)
+                    .project(local, h)
+                    .filter(|_| projector.visible(local, h))
                     .map(|(pos, _)| pos)
             })
             .collect();
-        if samples.len() >= 2 {
-            painter.add(Shape::line(
-                samples.clone(),
-                Stroke::new(2.0, color.gamma_multiply(0.6)),
-            ));
+        for run in samples.split(Option::is_none) {
+            if run.len() >= 2 {
+                painter.add(Shape::line(
+                    run.iter().flatten().copied().collect(),
+                    Stroke::new(2.0, color.gamma_multiply(0.6)),
+                ));
+            }
         }
-        if let Some((head, _)) = projector.project(swirl(rocket.site, t), height) {
+        let head = swirl(rocket.site, t);
+        if projector.visible(head, height)
+            && let Some((head, _)) = projector.project(head, height)
+        {
             painter.circle_filled(head, 4.0, Color32::WHITE);
             painter.circle_stroke(head, 7.0, Stroke::new(1.5, color));
             if rocket.tier == PayloadTier::Ark {

@@ -12,10 +12,11 @@ mod report;
 mod title;
 mod workshop;
 
+use std::f32::consts::TAU;
+
 use bevy::prelude::*;
 use bevy_egui::EguiContexts;
 use bevy_egui::egui::{self, Key, Pos2, pos2};
-use orchestrator::Phase;
 
 use crate::scene::{MainCamera, OrbitCamera, PLANET_RADIUS, PlanetClock};
 use crate::session::{Game, Modal, Screen, Session, Tone};
@@ -41,7 +42,9 @@ pub fn sync_scene(
     match game.screen {
         Screen::Title => {
             orbit.goal_shift = Vec2::new(-1.2, 0.05);
-            orbit.goal_yaw = 0.0;
+            // 拖动转过的圈数一直累积在 yaw 里：转回离现在最近的整圈，构图和 0 一样；
+            // 直接设 0 的话，回到标题时镜头会把玩家转过的每一圈都倒着转一遍。
+            orbit.goal_yaw = (orbit.yaw / TAU).round() * TAU;
             orbit.interactive = false;
             orbit.goal_distance = 4.4;
             orbit.goal_pitch = 0.18;
@@ -89,6 +92,17 @@ impl Projector<'_> {
         let facing = normal.dot(self.eye - world) > 0.0;
         let viewport = self.camera.world_to_viewport(self.transform, world).ok()?;
         Some((pos2(viewport.x / self.zoom, viewport.y / self.zoom), facing))
+    }
+
+    /// 这个点看不看得见：从相机到它的视线没有穿过星球。
+    /// 离地的点（俯冲的火箭）不能只看它在哪个半球：远侧上空的点越过星球边缘时仍然看得见。
+    pub fn visible(&self, local: Vec3, lift: f32) -> bool {
+        let world = (self.rotation * local).normalize_or(Vec3::Z) * (PLANET_RADIUS + lift);
+        let ray = world - self.eye;
+        // 视线上离球心最近的一点落在星球里面，就是被挡住了。
+        let t = (-self.eye.dot(ray) / ray.length_squared().max(f32::EPSILON)).clamp(0.0, 1.0);
+        // 留一点余量：朝向相机的地表点，最近点就是它自己，浮点误差可能让它比半径短一丝。
+        (self.eye + ray * t).length() >= PLANET_RADIUS - 1e-3
     }
 
     /// 相机正对的星球本地方向。
@@ -175,12 +189,28 @@ fn play(frame: &Frame, game: &mut Game, view: &mut PlanetView) {
     }
 }
 
+/// 这一帧是不是新按下了 `key`。按住不放时系统会连发“按下”，`key_pressed` 连这些也算：
+/// 按住空格，过场里每次连发都推进失败、刷一条通知，把真正的通知挤掉；年报弹出后下一次连发就把它关掉，
+/// 突变的揭晓根本看不到，接着又推进一年。按住回车启动一局，连发的回车会紧接着把只看得到一次的
+/// 任务简报也跳过去。连发一律不算，要松开再按才是下一次。bevy_egui 转进来的连发不带标记，
+/// egui 收事件时看这个键是不是还按着，自己补上 `repeat`。
+fn fresh_press(ctx: &egui::Context, key: Key) -> bool {
+    ctx.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(
+                event,
+                egui::Event::Key { key: down, pressed: true, repeat: false, .. } if *down == key
+            )
+        })
+    })
+}
+
 /// 键盘快捷键。
 fn shortcuts(frame: &Frame, game: &mut Game, view: &mut PlanetView) {
     if frame.ctx.egui_wants_keyboard_input() {
         return;
     }
-    let pressed = |key: Key| frame.ctx.input(|input| input.key_pressed(key));
+    let pressed = |key: Key| fresh_press(frame.ctx, key);
     let escape = pressed(Key::Escape);
     if game.settings_open {
         if escape {
@@ -203,12 +233,13 @@ fn shortcuts(frame: &Frame, game: &mut Game, view: &mut PlanetView) {
             if pressed(Key::Space) {
                 try_advance(session, frame.now);
             }
-            // 和底栏按钮一样看结局和阶段：结局之后工坊关门；发射台只在备战阶段开，结局也就排除在外。
-            // 只有设计库空着时比按钮宽：发射台照样打开，那里会指路去基因工坊。
+            // 结局之后工坊和发射台都关门，和底栏按钮一样。没结局时 L 比底栏的发射台按钮宽：
+            // 按钮灰着还能悬停说明原因，按键没有，不能按了没反应。过场里、等演化判定时照样打开发射台，
+            // 那里说明为什么还不能发射，判定一回来发射按钮就能按；设计库空着时那里指路去基因工坊。
             if pressed(Key::G) && !session.campaign.is_over() {
                 session.modal = Modal::Workshop;
             }
-            if pressed(Key::L) && session.campaign.phase() == Phase::Planning {
+            if pressed(Key::L) && !session.campaign.is_over() {
                 session.modal = Modal::Launch;
             }
             if pressed(Key::A) {

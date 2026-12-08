@@ -11,13 +11,13 @@ use contracts::{PayloadTier, StrainCategory, StrainSpec};
 use eco_sim::ecology::{ATP_BUDGET, BIOMASS_CAP, Fitness, VIRUS_HOST_YIELD, starvation_survival};
 use eco_sim::genes;
 use eco_sim::launch::{ARK_BIOMASS, PROBE_BIOMASS, PROBE_CRASH_CHANCE};
-use orchestrator::{Campaign, Design, Phase, apply_modifiers};
+use orchestrator::{Campaign, Design, apply_modifiers};
 
 use super::Frame;
 use crate::session::{Modal, Session, WorkshopTab};
 use crate::text;
 use crate::theme::{
-    body, bold, category_color, display, modal_frame, neon_button, palette::*, tab_button,
+    self, body, bold, category_color, display, modal_frame, neon_button, palette::*, tab_button,
 };
 
 const MAX_COUNT: u32 = 5;
@@ -29,11 +29,13 @@ pub fn draw(frame: &Frame, session: &mut Session) {
         .backdrop_color(Color32::from_black_alpha(110))
         .show(frame.ctx, |ui| {
             ui.set_width(860.0);
+            let top = ui.cursor().top();
             ui.horizontal(|ui| {
                 ui.label(RichText::new("发射台").font(bold(24.0)).color(INK));
                 ui.label(RichText::new("LAUNCH PAD").font(display(13.0)).color(FAINT));
                 ui.add_space(12.0);
-                // 结局之后没有下一年要备战：turn() 已经是最后结算的那年再加一。
+                // 兜底，现在走不到：结局之后发射台的入口（底栏按钮、快捷键 L、菌落详情、设计库）全都关了。
+                // 万一走到，那时 turn() 已经是最后结算的那年再加一，没有下一年要备战。
                 let status = if session.campaign.is_over() {
                     "本局已经结束".to_owned()
                 } else {
@@ -63,17 +65,28 @@ pub fn draw(frame: &Frame, session: &mut Session) {
                     .last()
                     .map(|design| design.id().to_owned());
             }
+            // 两栏都限在弹窗放得下的高度里：弹窗比屏幕高时 egui 让它居中、两头一起裁，
+            // 标题行的“关闭”和底下的发射按钮就点不到了。窗口矮或界面放大时两栏各自滚动。
+            let body_max = theme::modal_body_max(ui, top, 0.0);
             ui.horizontal_top(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width(330.0);
-                    design_list(ui, session);
+                    design_list(ui, session, body_max);
                 });
                 ui.add_space(14.0);
                 ui.vertical(|ui| {
                     ui.set_width(500.0);
-                    if launch_panel(ui, frame, session) {
-                        close = true;
-                    }
+                    ScrollArea::vertical()
+                        .id_salt("launch_panel")
+                        .max_height(body_max)
+                        // 弹窗（Area）只给内容上一帧的大小；不设下限滚动区会一直卡在首帧的高度。
+                        .min_scrolled_height(body_max)
+                        .auto_shrink([false, true])
+                        .show(ui, |ui| {
+                            if launch_panel(ui, frame, session) {
+                                close = true;
+                            }
+                        });
                 });
             });
         });
@@ -86,7 +99,7 @@ fn empty(ui: &mut Ui, session: &mut Session) {
     ui.add_space(30.0);
     ui.vertical_centered(|ui| {
         ui.label(RichText::new("设计库是空的").font(bold(18.0)).color(INK));
-        // 结局之后基因工坊也关门了（底栏按钮和快捷键 G 都不让进），这里不再指路过去。
+        // 兜底，现在走不到：结局之后发射台的入口全都关了。万一走到，基因工坊也已关门，不再指路过去。
         if session.campaign.is_over() {
             ui.label(RichText::new("本局已经结束，不能再发射。").color(DIM));
             return;
@@ -101,13 +114,17 @@ fn empty(ui: &mut Ui, session: &mut Session) {
     ui.add_space(30.0);
 }
 
-fn design_list(ui: &mut Ui, session: &mut Session) {
+/// `room`：这一栏最多能占的高度。
+fn design_list(ui: &mut Ui, session: &mut Session, room: f32) {
+    let top = ui.cursor().top();
     theme_section(ui, "① 选择设计");
+    // 列表平时最高 440；窗口矮时连同上面的小标题一起限在 room 里。
+    let height = (room - (ui.cursor().top() - top)).min(440.0);
     let planet = session.campaign.planet().clone();
     ScrollArea::vertical()
         .id_salt("launch_designs")
-        .max_height(440.0)
-        .min_scrolled_height(440.0)
+        .max_height(height)
+        .min_scrolled_height(height)
         .show(ui, |ui| {
             let mut picked = None;
             for design in session.campaign.designs().iter().rev() {
@@ -209,11 +226,25 @@ fn launch_panel(ui: &mut Ui, frame: &Frame, session: &mut Session) -> bool {
     let planet = session.campaign.planet().clone();
     let color = category_color(spec.category);
     let no_rivalry = no_native_rivalry(&spec, &planet);
+    // eco_sim 按菌株编号记下这一年来过方舟的菌株，结算时整片菌落都不计本土菌竞争，后发的探针送下去的
+    // 菌也在里面。所以这一年已经发过这份设计的方舟，探针卡就不能再说要抢地盘；方舟卡那句本来就对。
+    let ark_this_year = session
+        .campaign
+        .in_transit()
+        .any(|launch| launch.design_id == design_id && launch.tier == PayloadTier::Ark);
+    let probe_no_rivalry = match no_rivalry {
+        None if ark_this_year => Some("这一年已发方舟，整片菌落不受排挤"),
+        reason => reason,
+    };
 
     theme_section(ui, "② 载荷");
     ui.horizontal(|ui| {
         for tier in [PayloadTier::Probe, PayloadTier::Ark] {
-            if tier_card(ui, tier, session.launch.tier == tier, no_rivalry).clicked() {
+            let reason = match tier {
+                PayloadTier::Probe => probe_no_rivalry,
+                PayloadTier::Ark => no_rivalry,
+            };
+            if tier_card(ui, tier, session.launch.tier == tier, reason).clicked() {
                 session.launch.tier = tier;
             }
         }
@@ -285,14 +316,14 @@ fn launch_panel(ui: &mut Ui, frame: &Frame, session: &mut Session) -> bool {
     );
 
     ui.add_space(10.0);
-    let phase_ok = session.campaign.phase() == Phase::Planning && session.turnover.is_none();
+    let blocked = session.launch_blocked();
     let label = format!("发射 {} ×{count}  ▶", text::tier_zh(tier));
     let mut launched = false;
     if neon_button(
         ui,
         &label,
         color,
-        phase_ok,
+        blocked.is_none(),
         vec2(ui.available_width(), 46.0),
     )
     .clicked()
@@ -309,13 +340,7 @@ fn launch_panel(ui: &mut Ui, frame: &Frame, session: &mut Session) -> bool {
             }
         }
     }
-    if !phase_ok {
-        // 结局之后再没有“结算完”的那一刻，不能叫玩家等。
-        let reason = if session.campaign.is_over() {
-            "本局已经结束，不能再发射。"
-        } else {
-            "这一年正在结算，等它结束再发射。"
-        };
+    if let Some(reason) = blocked {
         ui.label(RichText::new(reason).color(AMBER));
     }
     ui.add_space(4.0);
@@ -327,7 +352,8 @@ fn launch_panel(ui: &mut Ui, frame: &Frame, session: &mut Session) -> bool {
     launched
 }
 
-/// `no_rivalry`：这份设计落地后不用和本土菌抢地盘的原因（见 [`no_native_rivalry`]）。
+/// `no_rivalry`：这一档载荷送下去的菌落地后不用和本土菌抢地盘的原因（见 [`no_native_rivalry`]；
+/// 探针卡还要算上这一年已经发过的方舟，见 [`launch_panel`]）。
 fn tier_card(
     ui: &mut Ui,
     tier: PayloadTier,
@@ -444,9 +470,11 @@ fn forecast(ui: &mut Ui, spec: &StrainSpec, planet: &contracts::PlanetSnapshot) 
             },
             survival,
         ),
+        // 内核里 (1 − 超支比例) 最低取零（Fitness::metabolic）：超支过一倍时代谢活性是 0 而不是负数，
+        // 式子里不写明，就又和旁边的数对不上。
         (
             "代谢活性",
-            "温度 × 辐射 × (1 − ATP 超支比例)：决定它改造大气的力度".to_owned(),
+            "温度 × 辐射 × (1 − ATP 超支比例，不低于零)：决定它改造大气的力度".to_owned(),
             fitness.metabolic(),
         ),
     ];
@@ -528,6 +556,8 @@ fn inherited_note(campaign: &Campaign, design: &Design, settled: &StrainSpec) ->
 
 /// 落地后为什么不用和本土菌抢地盘；`None` 表示要抢。照 eco_sim `step_colony` 的竞争项：
 /// 病毒、带压制本土菌基因的菌株不计竞争，其余按本土菌量算，本土菌绝迹后也是 0。
+/// 竞争项里还有方舟基质那一条（`sheltered`），它只管着陆那一年、看发了什么载荷，不在这里算，
+/// 见 [`launch_panel`]。
 /// 不用抢的时候，探针“抢地盘”和方舟营养基质“挡住排挤”都无从谈起，卡片上换成原因。
 fn no_native_rivalry(
     spec: &StrainSpec,

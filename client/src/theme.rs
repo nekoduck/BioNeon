@@ -213,6 +213,26 @@ pub fn modal_frame() -> Frame {
         })
 }
 
+/// 弹窗离窗口上下边缘至少各留的空。
+pub const MODAL_GAP: f32 = 8.0;
+
+/// 弹窗里的内容最多能有多高，整个弹窗（加上底板的边距和描边）才留得在屏幕里、上下各空出 [`MODAL_GAP`]。
+/// 各个弹窗都按这一条定高度上限，免得有的贴着屏幕、有的冒出去。
+pub fn modal_content_max(ctx: &egui::Context) -> f32 {
+    ctx.content_rect().height() - modal_frame().total_margin().sum().y - 2.0 * MODAL_GAP
+}
+
+/// 弹窗中间那段滚动区最多能有多高，整个弹窗才留得在屏幕里：弹窗比屏幕高时 egui 让它居中、
+/// 两头一起裁到屏幕外，顶上的标题行（有的带“关闭”）和底下的按钮行就都点不到了。
+/// 滚动区上面那段量这一帧实际排出来的高度，下面那段由调用方按行距、空当和按钮高度算好，
+/// 都不靠估的常数：估少了按钮出屏，估多了明明放得下也要滚动。
+/// `top` 是弹窗闭包开头记下的 `ui.cursor().top()`；`below` 是滚动区下面还要排的高度。
+pub fn modal_body_max(ui: &Ui, top: f32, below: f32) -> f32 {
+    let above = ui.cursor().top() - top;
+    // 屏幕矮到这个地步弹窗总归要出屏，至少让正文还有一截能看能滚。
+    (modal_content_max(ui.ctx()) - above - below).max(160.0)
+}
+
 /// 子卡片：深一点的底 + 左侧色条。
 pub fn sub_card<R>(
     ui: &mut Ui,
@@ -366,12 +386,23 @@ pub fn neon_button(
     }
 }
 
+/// 选项卡按钮文字四周的留白。
+const TAB_PADDING: Vec2 = vec2(22.0, 10.0);
+
+fn tab_galley(ui: &Ui, label: &str) -> Arc<egui::Galley> {
+    ui.painter()
+        .layout_no_wrap(label.to_owned(), bold(13.5), INK)
+}
+
+/// 选项卡按钮会占多大。要给它预留位置的排版（比如底栏）按这个算，才和按钮本身对得上。
+pub fn tab_button_size(ui: &Ui, label: &str) -> Vec2 {
+    tab_galley(ui, label).size() + TAB_PADDING
+}
+
 /// 扁平的选项卡 / 开关按钮。
 pub fn tab_button(ui: &mut Ui, label: &str, selected: bool, accent: Color32) -> Response {
-    let galley = ui
-        .painter()
-        .layout_no_wrap(label.to_owned(), bold(13.5), INK);
-    let size = galley.size() + vec2(22.0, 10.0);
+    let galley = tab_galley(ui, label);
+    let size = galley.size() + TAB_PADDING;
     let (rect, response) = ui.allocate_exact_size(size, Sense::click());
     let hover = ui
         .ctx()
@@ -523,6 +554,9 @@ pub struct Series<'a> {
     pub name: &'a str,
     pub color: Color32,
     pub values: &'a [f64],
+    /// 这条曲线自己的达标虚线，画成曲线的颜色。同一张图里几条曲线的达标线不同时用它，
+    /// 一条琥珀线没法同时对上几个上限。
+    pub threshold: Option<f64>,
 }
 
 /// 一张历年折线图画什么：几条曲线、纵轴范围、达标带或达标线、单位。
@@ -591,15 +625,23 @@ pub fn line_chart(ui: &mut Ui, size: Vec2, chart: &Chart<'_>, total_years: u32) 
             FAINT,
         );
     }
-    if let Some(value) = threshold {
+    let dashed = |value: f64, color: Color32| {
         let y = to_y(value);
         let mut x = plot.left();
         while x < plot.right() {
             painter.line_segment(
                 [pos2(x, y), pos2((x + 6.0).min(plot.right()), y)],
-                Stroke::new(1.2, AMBER.gamma_multiply(0.8)),
+                Stroke::new(1.2, color.gamma_multiply(0.8)),
             );
             x += 10.0;
+        }
+    };
+    if let Some(value) = threshold {
+        dashed(value, AMBER);
+    }
+    for line in series {
+        if let Some(value) = line.threshold {
+            dashed(value, line.color);
         }
     }
     for line in series {

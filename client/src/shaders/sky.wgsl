@@ -8,7 +8,8 @@ struct VertexOutput {
 };
 
 struct SkyParams {
-    // xyz：指向太阳的单位向量；w：时间（秒）。
+    // xyz：指向太阳的单位向量；w：动画时间（秒），按 170π 秒回绕：
+    // 闪烁的角频率要是 1/85 rad/s 的整数倍，回绕时才正好转满整数圈、画面不跳。
     sun: vec4<f32>,
     // rgb：星云色；a：星云强度。
     nebula: vec4<f32>,

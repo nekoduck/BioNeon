@@ -12,13 +12,13 @@ struct VertexOutput {
 struct AtmosphereParams {
     // 世界方向 → 星球本地方向。
     world_to_local: mat4x4<f32>,
-    // xyz：指向太阳的单位向量；w：时间（秒）。
+    // xyz：指向太阳的单位向量；w：动画时间（秒，和星球的一样按 40π 秒回绕）。
     sun: vec4<f32>,
     // xyz：相机位置。
     camera: vec4<f32>,
     // rgb：散射色（线性）；a：浓度 0-1。
     haze: vec4<f32>,
-    // x：云量 0-1；y：云层漂移角；z：酸雾 0-1（毒素高时云带黄）。
+    // x：云量 0-1；y：云层漂移角（弧度，按一圈回绕）；z：酸雾 0-1（毒素高时云带黄）。
     clouds: vec4<f32>,
 };
 

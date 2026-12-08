@@ -8,7 +8,7 @@ use bevy_egui::egui::{
     vec2,
 };
 use contracts::{HABITABILITY_WIN_THRESHOLD, MutationEvent, PlanetSnapshot, StrainPatch};
-use orchestrator::{Ending, PatchSource, Phase, YearReport};
+use orchestrator::{Ending, PatchSource, Phase, YearReport, shown_habitability};
 
 use super::Frame;
 use super::hud::habitability_color;
@@ -40,6 +40,7 @@ pub fn draw_report(frame: &Frame, session: &mut Session, year: u32) {
         .backdrop_color(Color32::from_black_alpha(120))
         .show(frame.ctx, |ui| {
             ui.set_width(820.0);
+            let top = ui.cursor().top();
             header(ui, &report, session.campaign.total_turns());
             ui.add_space(4.0);
             ui.label(
@@ -48,11 +49,20 @@ pub fn draw_report(frame: &Frame, session: &mut Session, year: u32) {
                     .color(Color32::WHITE),
             );
             ui.separator();
+            // 窗口矮或界面放大时正文再压到弹窗放得下的高度（见 theme::modal_body_max），
+            // 头条和“继续”一行总在屏幕里。滚动区下面是一个行距、空当和按钮行。
+            let gap = 8.0;
+            let button = 38.0;
+            let body_max = (height - 150.0).min(theme::modal_body_max(
+                ui,
+                top,
+                ui.spacing().item_spacing.y + gap + button,
+            ));
             ScrollArea::vertical()
                 .id_salt(("report_body", year))
-                .max_height(height - 150.0)
+                .max_height(body_max)
                 // 弹窗（Area）只给内容上一帧的大小；不设下限滚动区会一直卡在首帧的高度。
-                .min_scrolled_height(height - 150.0)
+                .min_scrolled_height(body_max)
                 .show(ui, |ui| {
                     ui.horizontal_top(|ui| {
                         ui.vertical(|ui| {
@@ -84,7 +94,7 @@ pub fn draw_report(frame: &Frame, session: &mut Session, year: u32) {
                         }
                     }
                 });
-            ui.add_space(8.0);
+            ui.add_space(gap);
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new("空格 / 回车 继续")
@@ -92,7 +102,7 @@ pub fn draw_report(frame: &Frame, session: &mut Session, year: u32) {
                         .color(FAINT),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if neon_button(ui, "继续  ▶", NEON, true, vec2(160.0, 38.0)).clicked() {
+                    if neon_button(ui, "继续  ▶", NEON, true, vec2(160.0, button)).clicked() {
                         close = true;
                     }
                     if tab_button(ui, "星球档案", false, CYAN).clicked() {
@@ -126,7 +136,7 @@ fn header(ui: &mut Ui, report: &YearReport, total: u32) {
                 ui.label(RichText::new("宜居指数").font(body(12.0)).color(DIM));
                 ui.horizontal(|ui| {
                     ui.label(
-                        RichText::new(format!("{after:.1}"))
+                        RichText::new(format!("{:.1}", shown_habitability(after)))
                             .font(display(30.0))
                             .color(habitability_color(after)),
                     );
@@ -567,12 +577,15 @@ pub fn draw_ending(frame: &Frame, game: &mut Game) {
         session.modal = Modal::None;
         return;
     };
+    // 活到最后的菌群、补丁、突变越多，“留在星球上的生命”越长：曲线和两栏统计放进滚动区，
+    // 标题导语和底部按钮留在外面，否则结局比屏幕高时“再来一局”这一行会被裁到屏幕外。
     let mut choice = None;
     egui::Modal::new(Id::new("ending"))
         .frame(modal_frame())
         .backdrop_color(Color32::from_black_alpha(170))
         .show(frame.ctx, |ui| {
             ui.set_width(860.0);
+            let top = ui.cursor().top();
             let (title, english, color, lead) = match ending {
                 Ending::Terraformed { turn, habitability } => (
                     "Rust-1 苏醒了",
@@ -591,8 +604,10 @@ pub fn draw_ending(frame: &Frame, game: &mut Game) {
                     "WINDOW CLOSED",
                     AMBER,
                     format!(
-                        "{} 年过去，宜居指数停在 {habitability:.1}（最高 {best_habitability:.1}），没能越过 {HABITABILITY_WIN_THRESHOLD:.0}。{}",
+                        "{} 年过去，宜居指数停在 {:.1}（最高 {:.1}），没能越过 {HABITABILITY_WIN_THRESHOLD:.0}。{}",
                         session.campaign.total_turns(),
+                        shown_habitability(habitability),
+                        shown_habitability(best_habitability),
                         epilogue(session),
                     ),
                 ),
@@ -604,38 +619,53 @@ pub fn draw_ending(frame: &Frame, game: &mut Game) {
                 ui.label(RichText::new(lead).color(INK));
             });
             ui.add_space(10.0);
-            let history: Vec<f64> = session
-                .campaign
-                .history()
-                .iter()
-                .map(|planet| planet.habitability)
-                .collect();
-            let chart = Chart {
-                series: vec![Series {
-                    name: "宜居指数",
-                    color,
-                    values: &history,
-                }],
-                y_range: (0.0, 100.0),
-                band: None,
-                threshold: Some(HABITABILITY_WIN_THRESHOLD),
-                unit: "",
-            };
-            let size = vec2(ui.available_width(), 170.0);
-            line_chart(ui, size, &chart, session.campaign.total_turns());
-            ui.add_space(10.0);
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(400.0);
-                    stats(ui, session);
+            // 滚动区下面是一个行距、空当和按钮行（按钮是这一行里最高的）。
+            let gap = 14.0;
+            let button = 40.0;
+            let body_max =
+                theme::modal_body_max(ui, top, ui.spacing().item_spacing.y + gap + button);
+            ScrollArea::vertical()
+                .id_salt("ending_body")
+                .max_height(body_max)
+                // 弹窗（Area）只给内容上一帧的大小；不设下限滚动区会一直卡在首帧的高度。
+                .min_scrolled_height(body_max)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    // 曲线的悬停读数也是一位小数，和导语一样不能把没过线的值写成胜利线。
+                    let history: Vec<f64> = session
+                        .campaign
+                        .history()
+                        .iter()
+                        .map(|planet| shown_habitability(planet.habitability))
+                        .collect();
+                    let chart = Chart {
+                        series: vec![Series {
+                            name: "宜居指数",
+                            color,
+                            values: &history,
+                            threshold: None,
+                        }],
+                        y_range: (0.0, 100.0),
+                        band: None,
+                        threshold: Some(HABITABILITY_WIN_THRESHOLD),
+                        unit: "",
+                    };
+                    let size = vec2(ui.available_width(), 170.0);
+                    line_chart(ui, size, &chart, session.campaign.total_turns());
+                    ui.add_space(10.0);
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(400.0);
+                            stats(ui, session);
+                        });
+                        ui.add_space(16.0);
+                        ui.vertical(|ui| {
+                            ui.set_width(400.0);
+                            legacy(ui, session);
+                        });
+                    });
                 });
-                ui.add_space(16.0);
-                ui.vertical(|ui| {
-                    ui.set_width(400.0);
-                    legacy(ui, session);
-                });
-            });
-            ui.add_space(14.0);
+            ui.add_space(gap);
             ui.horizontal(|ui| {
                 ui.label(
                     RichText::new(format!("种子 {} · {}", session.campaign.seed(), session.backend.label()))
@@ -643,10 +673,10 @@ pub fn draw_ending(frame: &Frame, game: &mut Game) {
                         .color(FAINT),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if neon_button(ui, "再来一局", NEON, true, vec2(150.0, 40.0)).clicked() {
+                    if neon_button(ui, "再来一局", NEON, true, vec2(150.0, button)).clicked() {
                         choice = Some(EndingChoice::Restart);
                     }
-                    if neon_button(ui, "返回标题", DIM, true, vec2(130.0, 40.0)).clicked() {
+                    if neon_button(ui, "返回标题", DIM, true, vec2(130.0, button)).clicked() {
                         choice = Some(EndingChoice::Title);
                     }
                     if tab_button(ui, "留下来看看", false, CYAN).clicked() {
@@ -697,7 +727,8 @@ fn stats(ui: &mut Ui, session: &Session) {
             "最高宜居指数",
             format!(
                 "{:.1}（第 {} 年）",
-                stats.best_habitability, stats.best_turn
+                shown_habitability(stats.best_habitability),
+                stats.best_turn
             ),
         ),
     ];

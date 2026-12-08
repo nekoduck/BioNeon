@@ -8,11 +8,12 @@ use bevy_egui::egui::{
     TextEdit, Ui, vec2,
 };
 use contracts::{HABITABILITY_WIN_THRESHOLD, SourceModule};
+use eco_sim::atmosphere::{ICEBALL_TEMP_C, K2_CO2};
 use eco_sim::ecology::Fitness;
 use eco_sim::planet::{
     O2_BAND_PCT, RADIATION_MAX, SOIL_MIN, TEMP_BAND_C, TOXIN_MAX, habitability_checklist,
 };
-use orchestrator::{LandingOutcome, SynthesisTarget};
+use orchestrator::{LandingOutcome, SynthesisTarget, shown_habitability};
 
 use super::Frame;
 use super::hud::habitability_color;
@@ -85,7 +86,12 @@ pub fn draw(frame: &Frame, session: &mut Session) {
         .data_mut(|data| *data.get_temp_mut_or_default::<Tab>(tab_id));
     let screen = frame.ctx.content_rect();
     let width = (screen.width() - 120.0).clamp(820.0, 1100.0);
-    let height = (screen.height() - 120.0).clamp(520.0, 760.0);
+    // 每一页的正文都在滚动区里，弹窗不必比屏幕高：窗口矮或界面放大时高度跟着屏幕缩，
+    // 不然弹窗居中、两头一起被裁，顶上的页签和“关闭”就点不到了。
+    let height = (screen.height() - 120.0)
+        .clamp(520.0, 760.0)
+        .min(theme::modal_content_max(frame.ctx))
+        .max(240.0);
     let mut close = false;
     let response = egui::Modal::new(Id::new("archive"))
         .frame(modal_frame())
@@ -132,93 +138,108 @@ pub fn draw(frame: &Frame, session: &mut Session) {
 fn habitability(ui: &mut Ui, session: &mut Session) {
     let planet = session.campaign.planet().clone();
     let checklist = habitability_checklist(&planet);
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.label(RichText::new("宜居指数").color(DIM));
-            ui.label(
-                RichText::new(format!("{:.1}", planet.habitability))
-                    .font(display(44.0))
-                    .color(habitability_color(planet.habitability)),
-            );
-            ui.label(
-                RichText::new(format!(
-                    "胜利线 {HABITABILITY_WIN_THRESHOLD:.0} · 第 {} / {} 年",
-                    session.campaign.turn().min(session.campaign.total_turns()),
-                    session.campaign.total_turns()
-                ))
-                .font(body(12.0))
-                .color(FAINT),
-            );
-        });
-        ui.add_space(24.0);
-        ui.vertical(|ui| {
-            ui.label(
-                RichText::new(
-                    "宜居指数是五项指标的加权得分之和（满分 100）。每项在达标区间内拿满分，\
-                     区间外按距离线性扣分。",
-                )
-                .color(DIM),
-            );
-            ui.label(
-                RichText::new(
-                    "甲烷不直接计分，但它是 Rust-1 唯一的温室气体：氧气会把它烧掉，均温跌到 -60°C 星球会冻成冰球。",
-                )
-                .font(body(12.0))
-                .color(FAINT),
-            );
-        });
-    });
-    ui.add_space(10.0);
-    for item in &checklist {
-        let color = if item.met {
-            NEON
-        } else if item.satisfaction > 0.5 {
-            AMBER
-        } else {
-            DANGER
-        };
-        theme::sub_card(ui, color, |ui| {
-            ui.set_width(ui.available_width());
+    // 参谋建议的条数不封顶，界面放大后评分卡也可能放不下：和其他几页一样整页滚动，
+    // 否则弹窗被撑得比屏幕高，顶上的页签和“关闭”会被裁到屏幕外。
+    ScrollArea::vertical()
+        .id_salt("archive_habitability")
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(item.name_zh).font(bold(16.0)).color(INK));
-                ui.label(RichText::new(item.name_en).font(display(11.5)).color(FAINT));
-                ui.add_space(10.0);
-                ui.label(RichText::new(format!("目标 {}", item.target_zh)).color(DIM));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new("宜居指数").color(DIM));
                     ui.label(
-                        RichText::new(format!("{:.1} / {:.0} 分", item.score(), item.weight))
-                            .font(display(15.0))
-                            .color(color),
+                        RichText::new(format!("{:.1}", shown_habitability(planet.habitability)))
+                            .font(display(44.0))
+                            .color(habitability_color(planet.habitability)),
                     );
-                    ui.label(RichText::new(format!("现在 {:.1}", item.value)).color(INK));
+                    ui.label(
+                        RichText::new(format!(
+                            "胜利线 {HABITABILITY_WIN_THRESHOLD:.0} · 第 {} / {} 年",
+                            session.campaign.turn().min(session.campaign.total_turns()),
+                            session.campaign.total_turns()
+                        ))
+                        .font(body(12.0))
+                        .color(FAINT),
+                    );
+                });
+                ui.add_space(24.0);
+                ui.vertical(|ui| {
+                    ui.label(
+                        RichText::new(format!(
+                            "宜居指数是 {} 项指标的加权得分之和（满分 {:.0}）。每项在达标区间内拿满分，\
+                             区间外按距离线性扣分。",
+                            checklist.len(),
+                            checklist.iter().map(|item| item.weight).sum::<f64>()
+                        ))
+                        .color(DIM),
+                    );
+                    ui.label(
+                        RichText::new(format!(
+                            "甲烷不直接计分，但它是 Rust-1 最主要的温室气体：氧气会把它烧掉（烧出的 CO2 也保温，\
+                             但每 1% 只升温 {K2_CO2}°C），均温跌到 {ICEBALL_TEMP_C:.0}°C 星球会冻成冰球。"
+                        ))
+                        .font(body(12.0))
+                        .color(FAINT),
+                    );
                 });
             });
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
-            let painter = ui.painter();
-            painter.rect_filled(
-                rect,
-                CornerRadius::same(3),
-                Color32::from_rgba_unmultiplied(255, 255, 255, 14),
-            );
-            painter.rect_filled(
-                Rect::from_min_size(
-                    rect.min,
-                    vec2(rect.width() * item.satisfaction as f32, rect.height()),
-                ),
-                CornerRadius::same(3),
-                color,
-            );
+            ui.add_space(10.0);
+            for item in &checklist {
+                let color = if item.met {
+                    NEON
+                } else if item.satisfaction > 0.5 {
+                    AMBER
+                } else {
+                    DANGER
+                };
+                theme::sub_card(ui, color, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(item.name_zh).font(bold(16.0)).color(INK));
+                        ui.label(RichText::new(item.name_en).font(display(11.5)).color(FAINT));
+                        ui.add_space(10.0);
+                        ui.label(RichText::new(format!("目标 {}", item.target_zh)).color(DIM));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(
+                                RichText::new(format!(
+                                    "{:.1} / {:.0} 分",
+                                    item.score(),
+                                    item.weight
+                                ))
+                                .font(display(15.0))
+                                .color(color),
+                            );
+                            ui.label(RichText::new(format!("现在 {:.1}", item.value)).color(INK));
+                        });
+                    });
+                    let (rect, _) =
+                        ui.allocate_exact_size(vec2(ui.available_width(), 8.0), Sense::hover());
+                    let painter = ui.painter();
+                    painter.rect_filled(
+                        rect,
+                        CornerRadius::same(3),
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                    );
+                    painter.rect_filled(
+                        Rect::from_min_size(
+                            rect.min,
+                            vec2(rect.width() * item.satisfaction as f32, rect.height()),
+                        ),
+                        CornerRadius::same(3),
+                        color,
+                    );
+                });
+                ui.add_space(4.0);
+            }
+            let advice = session.advice();
+            if !advice.is_empty() {
+                ui.add_space(6.0);
+                theme::section(ui, "参谋建议");
+                for tip in advice {
+                    ui.label(RichText::new(format!("◆ {}", tip.text)).color(tone_color(tip.tone)));
+                }
+            }
         });
-        ui.add_space(4.0);
-    }
-    let advice = session.advice();
-    if !advice.is_empty() {
-        ui.add_space(6.0);
-        theme::section(ui, "参谋建议");
-        for tip in advice {
-            ui.label(RichText::new(format!("◆ {}", tip.text)).color(tone_color(tip.tone)));
-        }
-    }
 }
 
 // ───────────────────────── 历年趋势 ─────────────────────────
@@ -229,7 +250,8 @@ fn trends(ui: &mut Ui, session: &Session) {
     let pick = |value: fn(&contracts::PlanetSnapshot) -> f64| -> Vec<f64> {
         history.iter().map(value).collect()
     };
-    let habitability = pick(|planet| planet.habitability);
+    // 曲线的悬停读数是一位小数：和别处一样不能把没过线的值写成胜利线。
+    let habitability = pick(|planet| shown_habitability(planet.habitability));
     let temp = pick(|planet| planet.temp_c);
     let o2 = pick(|planet| planet.o2_pct);
     let ch4 = pick(|planet| planet.ch4_pct);
@@ -255,8 +277,12 @@ fn trends(ui: &mut Ui, session: &Session) {
                     name,
                     color,
                     values,
+                    threshold: None,
                 }]
             };
+            // 毒素和辐射的达标上限不一样，各画一条同色虚线；说明里写明两个上限。说明得写短：
+            // 表头这一行右边还要放两个读数，读数从右往左排、不让位，弹窗最窄时说明一长就被盖住。
+            let hazard_note = format!("毒素 ≤ {TOXIN_MAX:.0} · 辐射 ≤ {RADIATION_MAX:.0} 不扣分");
             let charts: Vec<(&str, &str, Chart)> = vec![
                 (
                     "宜居指数",
@@ -289,11 +315,13 @@ fn trends(ui: &mut Ui, session: &Session) {
                                 name: "氧气",
                                 color: CYAN,
                                 values: &o2,
+                                threshold: None,
                             },
                             Series {
                                 name: "甲烷",
                                 color: AMBER,
                                 values: &ch4,
+                                threshold: None,
                             },
                         ],
                         y_range: range(&[o2.as_slice(), ch4.as_slice()].concat(), 0.0, 25.0),
@@ -304,23 +332,25 @@ fn trends(ui: &mut Ui, session: &Session) {
                 ),
                 (
                     "毒素与辐射",
-                    "虚线以下才不扣分",
+                    hazard_note.as_str(),
                     Chart {
                         series: vec![
                             Series {
                                 name: "毒素",
                                 color: VIRUS,
                                 values: &toxin,
+                                threshold: Some(TOXIN_MAX),
                             },
                             Series {
                                 name: "辐射",
                                 color: VIOLET,
                                 values: &radiation,
+                                threshold: Some(RADIATION_MAX),
                             },
                         ],
                         y_range: (0.0, 100.0),
                         band: None,
-                        threshold: Some(TOXIN_MAX.max(RADIATION_MAX)),
+                        threshold: None,
                         unit: "",
                     },
                 ),
@@ -566,19 +596,26 @@ fn ledger(ui: &mut Ui, frame: &Frame, session: &Session) {
         .id_salt("archive_ledger")
         .auto_shrink([false, false])
         .show(ui, |ui| {
+            // 账本按入账先后排，年份并不单调：等演化判定时远程推送的补丁记作下一年，
+            // 判定回来的突变却记在刚结算的那年；后台合成完成才入账，记的是提交那年。
+            // 先按年份稳定排序再分节，每年只出一个标题，同一年里仍是后入账的在上。
+            let mut events: Vec<_> = session
+                .campaign
+                .ledger()
+                .iter()
+                .rev()
+                .filter(|event| {
+                    let source_index = SOURCES
+                        .iter()
+                        .position(|source| *source == event.source_module)
+                        .unwrap_or(0);
+                    filter.sources[source_index]
+                })
+                .filter(|event| search.is_empty() || event.display_zh.contains(&search))
+                .collect();
+            events.sort_by_key(|event| std::cmp::Reverse(event.turn));
             let mut last_turn = None;
-            let mut shown = 0;
-            for event in session.campaign.ledger().iter().rev() {
-                let source_index = SOURCES
-                    .iter()
-                    .position(|source| *source == event.source_module)
-                    .unwrap_or(0);
-                if !filter.sources[source_index] {
-                    continue;
-                }
-                if !search.is_empty() && !event.display_zh.contains(&search) {
-                    continue;
-                }
+            for event in &events {
                 if last_turn != Some(event.turn) {
                     last_turn = Some(event.turn);
                     ui.add_space(4.0);
@@ -602,9 +639,8 @@ fn ledger(ui: &mut Ui, frame: &Frame, session: &Session) {
                             .color(if event.memory_weight >= 0.7 { INK } else { DIM }),
                     );
                 });
-                shown += 1;
             }
-            if shown == 0 {
+            if events.is_empty() {
                 ui.label(RichText::new("没有符合条件的记录。").color(FAINT));
             }
         });
@@ -624,12 +660,15 @@ pub fn draw_colony(frame: &Frame, session: &mut Session, id: &str) {
     let planet = session.campaign.planet().clone();
     let color = category_color(colony.spec.category);
     let alive = colony.alive();
+    // 补丁不封顶，每条一百多高：中间两栏和补丁列表放进滚动区，名字一行（带“关闭”）和底部按钮行留在外面，
+    // 否则详情比屏幕高时两头一起被裁掉。
     let mut close = false;
     let response = egui::Modal::new(Id::new(("colony", id)))
         .frame(modal_frame())
         .backdrop_color(Color32::from_black_alpha(90))
         .show(frame.ctx, |ui| {
             ui.set_width(720.0);
+            let top = ui.cursor().top();
             ui.horizontal(|ui| {
                 ui.label(RichText::new(colony.id()).font(display(15.0)).color(color));
                 ui.label(RichText::new(&colony.spec.name).font(bold(24.0)).color(INK));
@@ -652,98 +691,124 @@ pub fn draw_colony(frame: &Frame, session: &mut Session, id: &str) {
                 .color(DIM),
             );
             ui.separator();
-            ui.horizontal_top(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width(330.0);
-                    theme::section(ui, "菌量");
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(format!("{:.1}", colony.spec.biomass))
-                                .font(display(34.0))
-                                .color(if alive { color } else { FAINT }),
-                        );
-                        ui.label(theme::trend(colony.last_change, Some(true), 1));
-                        ui.label(RichText::new("/ 100").font(body(12.0)).color(FAINT));
-                    });
-                    let (rect, _) =
-                        ui.allocate_exact_size(vec2(ui.available_width(), 70.0), Sense::hover());
-                    ui.painter().rect_filled(
-                        rect,
-                        CornerRadius::same(4),
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 6),
-                    );
-                    let values: Vec<f64> = colony
-                        .biomass_history
-                        .iter()
-                        .map(|(_, biomass)| *biomass)
-                        .collect();
-                    if values.len() >= 2 {
-                        sparkline(ui, rect.shrink(6.0), &values, color);
-                    } else {
-                        ui.painter().text(
-                            rect.center(),
-                            Align2::CENTER_CENTER,
-                            "再过一年就有菌量曲线",
-                            body(12.0),
-                            FAINT,
-                        );
-                    }
-                    if let Some(line) = &colony.last_report_zh {
-                        ui.label(RichText::new(line).font(body(12.0)).color(DIM));
-                    }
-                    let fitness = Fitness::of(&colony.spec, &planet);
-                    ui.add_space(6.0);
-                    theme::section(ui, "眼下的处境");
-                    theme::kv(
-                        ui,
-                        "环境适应度",
-                        RichText::new(format!("{:.0}%", fitness.environment() * 100.0))
-                            .font(display(14.0))
-                            .color(INK),
-                    );
-                    theme::kv(
-                        ui,
-                        "代谢活性",
-                        RichText::new(format!("{:.0}%", fitness.metabolic() * 100.0))
-                            .font(display(14.0))
-                            .color(INK),
-                    );
-                    let queued: Vec<_> = session
-                        .campaign
-                        .queued_patches()
-                        .iter()
-                        .filter(|item| item.patch.target_strain_id == colony.spec.id)
-                        .collect();
-                    if !queued.is_empty() {
-                        ui.add_space(6.0);
-                        theme::section(ui, "待生效补丁");
-                        for item in queued {
-                            ui.label(
-                                RichText::new(format!(
-                                    "「{}」 下一年写入",
-                                    item.patch.trait_name_zh
-                                ))
-                                .color(VIOLET),
+            // 滚动区下面是一个行距、空当和按钮行；“镜头对准”总在，按钮行和它一样高
+            // （横排再矮也有一个交互控件高）。
+            let gap = 10.0;
+            let row = theme::tab_button_size(ui, "镜头对准")
+                .y
+                .max(ui.spacing().interact_size.y);
+            let body_max = theme::modal_body_max(ui, top, ui.spacing().item_spacing.y + gap + row);
+            ScrollArea::vertical()
+                .id_salt(("colony_body", id))
+                .max_height(body_max)
+                // 弹窗（Area）只给内容上一帧的大小；不设下限滚动区会一直卡在首帧的高度。
+                .min_scrolled_height(body_max)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    ui.horizontal_top(|ui| {
+                        ui.vertical(|ui| {
+                            ui.set_width(330.0);
+                            theme::section(ui, "菌量");
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(format!("{:.1}", colony.spec.biomass))
+                                        .font(display(34.0))
+                                        .color(if alive { color } else { FAINT }),
+                                );
+                                ui.label(theme::trend(colony.last_change, Some(true), 1));
+                                ui.label(RichText::new("/ 100").font(body(12.0)).color(FAINT));
+                            });
+                            let (rect, _) = ui.allocate_exact_size(
+                                vec2(ui.available_width(), 70.0),
+                                Sense::hover(),
                             );
+                            ui.painter().rect_filled(
+                                rect,
+                                CornerRadius::same(4),
+                                Color32::from_rgba_unmultiplied(255, 255, 255, 6),
+                            );
+                            let values: Vec<f64> = colony
+                                .biomass_history
+                                .iter()
+                                .map(|(_, biomass)| *biomass)
+                                .collect();
+                            if values.len() >= 2 {
+                                sparkline(ui, rect.shrink(6.0), &values, color);
+                            } else {
+                                // 菌量只在结算时记一笔，而内核不再结算已灭绝的菌株：着陆当年就灭绝的
+                                // 永远只有一个点（重新投放后才会再记）；本局结束后也没有下一年了。
+                                let note = if !alive {
+                                    "着陆当年就灭绝了，没有菌量曲线"
+                                } else if session.campaign.is_over() {
+                                    "落地那年本局就结束了，没有菌量曲线"
+                                } else {
+                                    "再过一年就有菌量曲线"
+                                };
+                                ui.painter().text(
+                                    rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    note,
+                                    body(12.0),
+                                    FAINT,
+                                );
+                            }
+                            if let Some(line) = &colony.last_report_zh {
+                                ui.label(RichText::new(line).font(body(12.0)).color(DIM));
+                            }
+                            let fitness = Fitness::of(&colony.spec, &planet);
+                            ui.add_space(6.0);
+                            theme::section(ui, "眼下的处境");
+                            theme::kv(
+                                ui,
+                                "环境适应度",
+                                RichText::new(format!("{:.0}%", fitness.environment() * 100.0))
+                                    .font(display(14.0))
+                                    .color(INK),
+                            );
+                            theme::kv(
+                                ui,
+                                "代谢活性",
+                                RichText::new(format!("{:.0}%", fitness.metabolic() * 100.0))
+                                    .font(display(14.0))
+                                    .color(INK),
+                            );
+                            let queued: Vec<_> = session
+                                .campaign
+                                .queued_patches()
+                                .iter()
+                                .filter(|item| item.patch.target_strain_id == colony.spec.id)
+                                .collect();
+                            if !queued.is_empty() {
+                                ui.add_space(6.0);
+                                theme::section(ui, "待生效补丁");
+                                for item in queued {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "「{}」 下一年写入",
+                                            item.patch.trait_name_zh
+                                        ))
+                                        .color(VIOLET),
+                                    );
+                                }
+                            }
+                        });
+                        ui.add_space(16.0);
+                        ui.vertical(|ui| {
+                            ui.set_width(350.0);
+                            theme::section(ui, "性状");
+                            strain_stats(ui, &colony.spec, &planet);
+                        });
+                    });
+                    if !colony.patches.is_empty() {
+                        ui.add_space(6.0);
+                        theme::section(ui, "已获得的性状补丁");
+                        for patch in &colony.patches {
+                            patch_summary(ui, session, patch);
+                            ui.add_space(4.0);
                         }
                     }
                 });
-                ui.add_space(16.0);
-                ui.vertical(|ui| {
-                    ui.set_width(350.0);
-                    theme::section(ui, "性状");
-                    strain_stats(ui, &colony.spec, &planet);
-                });
-            });
-            if !colony.patches.is_empty() {
-                ui.add_space(6.0);
-                theme::section(ui, "已获得的性状补丁");
-                for patch in &colony.patches {
-                    patch_summary(ui, session, patch);
-                    ui.add_space(4.0);
-                }
-            }
-            ui.add_space(10.0);
+            ui.add_space(gap);
             ui.horizontal(|ui| {
                 let over = session.campaign.is_over();
                 if alive && !over && tab_button(ui, "基因魔改它", false, VIOLET).clicked() {

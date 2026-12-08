@@ -37,7 +37,12 @@ const IDEA_EXAMPLES: [&str; 5] = [
 pub fn draw(frame: &Frame, session: &mut Session) {
     let screen = frame.ctx.content_rect();
     let width = (screen.width() - 80.0).clamp(900.0, 1180.0);
-    let height = (screen.height() - 120.0).clamp(560.0, 760.0);
+    // 和星球档案一样，窗口矮或界面放大时高度跟着屏幕缩：弹窗比屏幕高时 egui 让它居中、两头一起裁，
+    // 顶上的页签和“关闭”就点不到了。页面放不下的那截在下面的滚动区里滚。
+    let height = (screen.height() - 120.0)
+        .clamp(560.0, 760.0)
+        .min(theme::modal_content_max(frame.ctx))
+        .max(240.0);
     let mut close = false;
     let response = egui::Modal::new(Id::new("workshop"))
         .frame(modal_frame())
@@ -72,10 +77,14 @@ pub fn draw(frame: &Frame, session: &mut Session) {
                 ui.label(RichText::new(message).color(tone_color(*tone)));
             }
             ui.separator();
-            match session.workshop.tab {
-                WorkshopTab::Designer => designer(ui, session),
-                WorkshopTab::Synthesis => synthesis(ui, frame, session),
-            }
+            let tab = session.workshop.tab;
+            ScrollArea::vertical()
+                .id_salt(("workshop_body", tab))
+                .auto_shrink([false, false])
+                .show(ui, |ui| match tab {
+                    WorkshopTab::Designer => designer(ui, session),
+                    WorkshopTab::Synthesis => synthesis(ui, frame, session),
+                });
         });
     if close || response.backdrop_response.clicked() {
         session.modal = Modal::None;
@@ -168,6 +177,7 @@ fn chassis_picker(ui: &mut Ui, session: &mut Session) {
         if response.on_hover_cursor(CursorIcon::PointingHand).clicked() && !selected {
             session.workshop.category = category;
             session.workshop.picked.clear();
+            session.workshop.focus = None;
             session.workshop.name_edited = false;
         }
         ui.add_space(6.0);
@@ -365,7 +375,12 @@ fn gene_grid(ui: &mut Ui, session: &mut Session, width: f32) {
         );
     }
     ui.add_space(12.0);
-    gene_card(ui, session, hovered.or(session.workshop.focus), color);
+    // 基因卡只讲这个底盘自己的基因：别的底盘的基因这里既没有格子也装不上。
+    let focus = session
+        .workshop
+        .focus
+        .filter(|id| nodes.iter().any(|node| node.id == *id));
+    gene_card(ui, session, hovered.or(focus), color);
 }
 
 /// 基因卡：悬停中的基因，否则是最后点过的那条。
@@ -491,16 +506,11 @@ fn preview(ui: &mut Ui, session: &mut Session) {
             if session.campaign.designs().is_empty() {
                 ui.label(RichText::new("还没有设计。").color(FAINT));
             }
-            // 点卡片去发射台，和底栏的发射台按钮一样只在备战阶段（结局之后也不行）；
-            // 去不了时悬停写明原因，不许诺点了没反应的事。
-            let launchable = session.campaign.phase() == orchestrator::Phase::Planning;
-            let hint = if launchable {
-                "点击：去发射台发射它"
-            } else if session.campaign.is_over() {
-                "本局已经结束，不能再发射。"
-            } else {
-                "演化判定回来之前不能发射。"
-            };
+            // 点卡片去发射台，和底栏的发射台按钮一样只在能发射时；去不了时悬停写明原因，
+            // 和底栏按钮、发射台说的是同一句，不许诺点了没反应的事。
+            let blocked = session.launch_blocked();
+            let launchable = blocked.is_none();
+            let hint = blocked.unwrap_or("点击：去发射台发射它");
             let mut launch_target = None;
             for design in session.campaign.designs().iter().rev() {
                 let color = category_color(design.spec.category);
@@ -620,26 +630,26 @@ pub fn strain_stats(ui: &mut Ui, spec: &StrainSpec, planet: &contracts::PlanetSn
         color,
         None,
     );
-    if spec.o2_delta.abs() > 1e-9 {
+    // 结算产气时内核只计正的系数，负值按 0 算，仿真里没有“吃掉氧气 / 甲烷”这回事；
+    // AI 补丁却能把系数减成负数。数值写实际生效的（负的就是 0），原系数标在旁边：以后的补丁是在它上面加减的。
+    let gas_row = |ui: &mut Ui, label: &str, coefficient: f64, accent: Color32| {
+        if coefficient.abs() <= 1e-9 {
+            return;
+        }
+        let effective = coefficient.max(0.0);
+        let note =
+            (coefficient < 0.0).then(|| (format!("系数 {coefficient:.1}，按 0 结算"), AMBER));
         row(
             ui,
-            "产氧",
-            format!("{:.1}", spec.o2_delta),
-            (spec.o2_delta / 5.0) as f32,
-            CYAN,
-            None,
+            label,
+            format!("{effective:.1}"),
+            (effective / 5.0) as f32,
+            accent,
+            note,
         );
-    }
-    if spec.ch4_delta.abs() > 1e-9 {
-        row(
-            ui,
-            "产甲烷",
-            format!("{:.1}", spec.ch4_delta),
-            (spec.ch4_delta / 5.0) as f32,
-            RUST,
-            None,
-        );
-    }
+    };
+    gas_row(ui, "产氧", spec.o2_delta, CYAN);
+    gas_row(ui, "产甲烷", spec.ch4_delta, RUST);
     if spec.toxin_clear_rate.abs() > 1e-9 {
         row(
             ui,
@@ -839,7 +849,8 @@ fn synthesis_form(ui: &mut Ui, frame: &Frame, session: &mut Session) {
             Err(error) => session.workshop.message = Some((Tone::Bad, error)),
         }
     }
-    // 结局之后编排器不再接合成任务：先把按钮灰掉、写明原因，不让玩家点了才收到报错。
+    // 兜底，现在走不到：结局之后工坊的入口（底栏按钮、快捷键 G、菌落详情、发射台的空库指路）全都关了。
+    // 万一走到，编排器也不再接合成任务：先把按钮灰掉、写明原因，不让玩家点了才收到报错。
     if over {
         ui.label(RichText::new("本局已经结束，不能再提交合成。").color(AMBER));
     }
