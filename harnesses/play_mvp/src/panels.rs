@@ -87,7 +87,8 @@ pub fn observatory_of_year(report: &TurnReport, style: Style) -> Vec<String> {
 fn reading_zh(name_zh: &str, value: f64) -> String {
     match name_zh {
         "温度" => format!("{value:.1}°C"),
-        "氧气" => format!("{value:.1}%"),
+        // 气体读数和地球那边的新闻、承诺核对一样写到两位小数（氧气从 0.20% 起步）。
+        "氧气" => format!("{value:.2}%"),
         _ => format!("{value:.1}"),
     }
 }
@@ -112,7 +113,7 @@ fn planet_block(
         format!("  本回合 {}", signed(delta.habitability, 1))
     });
     lines.push(format!(
-        " 宜居指数 {:>3.0} / {:.0} {}{change}",
+        " 宜居指数 {:>4.1} / {:.0} {}{change}",
         planet.habitability,
         HABITABILITY_WIN_THRESHOLD,
         bar_with_mark(planet.habitability, 100.0, 25, HABITABILITY_WIN_THRESHOLD),
@@ -137,9 +138,10 @@ fn planet_block(
         "得分"
     ));
     for (index, item) in items.iter().enumerate() {
+        let decimals = if item.name_zh == "氧气" { 2 } else { 1 };
         let change = changes
             .filter(|_| items.len() == 5)
-            .map_or_else(|| "—".to_owned(), |changes| signed(changes[index], 1));
+            .map_or_else(|| "—".to_owned(), |changes| signed(changes[index], decimals));
         lines.push(format!(
             " {}{}{}  {}{} {:>4.1} / {:.0}",
             pad_right(&item.name_zh, 6),
@@ -152,17 +154,17 @@ fn planet_block(
         ));
     }
 
-    let change_of = |pick: fn(&PlanetDelta) -> f64| {
+    let change_of = |pick: fn(&PlanetDelta) -> f64, decimals: usize| {
         delta.map_or_else(String::new, |delta| {
-            format!("（{}）", signed(pick(delta), 1))
+            format!("（{}）", signed(pick(delta), decimals))
         })
     };
     let mut others = format!(
-        " 甲烷 {:.1}%{} · 本土菌群 {:.1}{}",
+        " 甲烷 {:.2}%{} · 本土菌群 {:.1}{}",
         planet.ch4_pct,
-        change_of(|delta| delta.ch4_pct),
+        change_of(|delta| delta.ch4_pct, 2),
         planet.native_biomass,
-        change_of(|delta| delta.native_biomass),
+        change_of(|delta| delta.native_biomass, 1),
     );
     if let Some(iceball) = iceball_temp_c {
         others.push_str(&format!(" · 冰球线 {iceball:.0}°C"));
@@ -203,7 +205,7 @@ const CURVES: [Curve; 4] = [
         floor: 0.0,
         ceiling: 24.0,
         unit: "%",
-        decimals: 1,
+        decimals: 2,
     },
     Curve {
         name: "甲烷",
@@ -212,7 +214,7 @@ const CURVES: [Curve; 4] = [
         floor: 0.0,
         ceiling: 40.0,
         unit: "%",
-        decimals: 1,
+        decimals: 2,
     },
     Curve {
         name: "宜居",
@@ -221,7 +223,7 @@ const CURVES: [Curve; 4] = [
         floor: 0.0,
         ceiling: 100.0,
         unit: "",
-        decimals: 0,
+        decimals: 1,
     },
 ];
 

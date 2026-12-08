@@ -157,6 +157,7 @@ fn usage(json: &Value) -> Option<Usage> {
             .unwrap_or("")
             .to_owned(),
         input_tokens: tokens("prompt_tokens"),
+        cached_input_tokens: tokens("prompt_cache_hit_tokens"),
         output_tokens: tokens("completion_tokens"),
         cost_usd: None,
     })

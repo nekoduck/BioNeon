@@ -72,39 +72,60 @@ struct Call<'a> {
     provider: String,
     elapsed: Duration,
     usage: Option<&'a Usage>,
-    error: Option<&'a AiError>,
+    /// 请求失败的原因；回包到了、模块却没收下时，是没收下的原因。
+    error: Option<String>,
 }
 
 impl<'a> Call<'a> {
     fn from_bio(call: &'a bio_ai::trace::AiCall) -> Self {
-        let (task, provider) = match call {
-            bio_ai::trace::AiCall::Jev { .. } => ("jev".to_owned(), "Jev".to_owned()),
+        let (task, provider, rejected) = match call {
+            bio_ai::trace::AiCall::Jev { .. } => ("jev".to_owned(), "Jev".to_owned(), None),
             bio_ai::trace::AiCall::Llm {
-                source, request, ..
-            } => (request.task.name().to_owned(), source.clone()),
+                source,
+                request,
+                outcome,
+                ..
+            } => (
+                request.task.name().to_owned(),
+                source.clone(),
+                outcome
+                    .as_ref()
+                    .ok()
+                    .and_then(|json| bio_ai::drafts::rejection(request.task, json)),
+            ),
         };
         Self {
             task,
             provider,
             elapsed: call.elapsed(),
             usage: call.usage(),
-            error: call.error(),
+            error: failure(call.error(), rejected),
         }
     }
 
     fn from_earth(call: &'a earth_ai::trace::AiCall) -> Self {
-        let (task, provider) = match call {
-            earth_ai::trace::AiCall::Jev { .. } => ("jev".to_owned(), "Jev".to_owned()),
+        let (task, provider, rejected) = match call {
+            earth_ai::trace::AiCall::Jev { .. } => ("jev".to_owned(), "Jev".to_owned(), None),
             earth_ai::trace::AiCall::Llm {
-                source, request, ..
-            } => (request.task.name().to_owned(), source.clone()),
+                source,
+                request,
+                outcome,
+                ..
+            } => (
+                request.task.name().to_owned(),
+                source.clone(),
+                outcome
+                    .as_ref()
+                    .ok()
+                    .and_then(|json| earth_ai::drafts::rejection(request.task, json)),
+            ),
         };
         Self {
             task,
             provider,
             elapsed: call.elapsed(),
             usage: call.usage(),
-            error: call.error(),
+            error: failure(call.error(), rejected),
         }
     }
 
@@ -119,11 +140,20 @@ impl<'a> Call<'a> {
                 .usage
                 .map(|usage| usage.model.clone())
                 .unwrap_or_default(),
-            error_zh: self.error.map(ToString::to_string),
+            error_zh: self.error,
             latency_ms: u64::try_from(self.elapsed.as_millis()).unwrap_or(u64::MAX),
             input_tokens: self.usage.map_or(0, |usage| usage.input_tokens),
             output_tokens: self.usage.map_or(0, |usage| usage.output_tokens),
             cost_usd: self.usage.and_then(|usage| usage.cost_usd),
         }
+    }
+}
+
+/// 调用失败的原因：请求本身失败，或者回包到了、模块没收下。
+fn failure(error: Option<&AiError>, rejected: Option<AiError>) -> Option<String> {
+    match (error, rejected) {
+        (Some(error), _) => Some(error.to_string()),
+        (None, Some(rejected)) => Some(format!("回包到了，模块没收下：{rejected}")),
+        (None, None) => None,
     }
 }

@@ -319,9 +319,12 @@ impl std::error::Error for AiError {}
 /// 一次 AI 调用的用量：服务方回包里报的模型与 token 数；知道这家价目时附上折算的美元成本。
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Usage {
-    /// 服务方回包里报的模型名（如 `claude-haiku-5-5`、`jev-1.14.0`）。
+    /// 服务方回包里报的模型名（Claude 的模型名，或 Jev 的版本号）。
     pub model: String,
+    /// 输入 token 总数，含从提示词缓存读出的部分。
     pub input_tokens: u64,
+    /// 其中从提示词缓存读出的输入 token（按缓存价计费）。
+    pub cached_input_tokens: u64,
     pub output_tokens: u64,
     /// 按价目表折算的美元成本。不知道这家价目时为 `None`，只记 token。
     pub cost_usd: Option<f64>,
@@ -334,6 +337,7 @@ impl Usage {
             (Some(first), Some(second)) => Some(Usage {
                 model: second.model,
                 input_tokens: first.input_tokens + second.input_tokens,
+                cached_input_tokens: first.cached_input_tokens + second.cached_input_tokens,
                 output_tokens: first.output_tokens + second.output_tokens,
                 cost_usd: first.cost_usd.zip(second.cost_usd).map(|(a, b)| a + b),
             }),

@@ -1985,8 +1985,8 @@ fn print_usage(usage: Option<&earth_ai::ports::Usage>) {
             .cost_usd
             .map_or_else(|| "价格未知".to_owned(), |cost| format!("${cost:.5}"));
         println!(
-            "      用量 {}：输入 {} / 输出 {} token，{cost}",
-            usage.model, usage.input_tokens, usage.output_tokens
+            "      用量 {}：输入 {}（缓存读 {}）/ 输出 {} token，{cost}",
+            usage.model, usage.input_tokens, usage.cached_input_tokens, usage.output_tokens
         );
     }
 }

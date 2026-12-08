@@ -263,7 +263,7 @@ impl IEarthAIEngine for EarthAiEngine {
         let mut crisis_opening_zh = None;
         if let Some(draft) = theatre {
             headlines_zh = draft.headlines_zh;
-            headlines_zh.push(draft.sharp_comment_zh);
+            headlines_zh.push(drafts::comment_line(draft.sharp_comment_zh));
             scientist_feedback_zh = sections.scientist.and_then(|(_, open_conflict)| {
                 draft
                     .scientist_feedback_zh

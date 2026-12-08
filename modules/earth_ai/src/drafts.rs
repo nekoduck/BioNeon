@@ -235,6 +235,21 @@ fn before_sign_off(text: &str) -> &str {
 ///
 /// 哪种写法是 Code 定的（`scientist_mode`），所以由引擎带着 `open_conflict` 来调，不放进
 /// [`Draft::normalize`]。
+/// 右屏上评论和两条头条排在一起。剧本的评论自带“热评｜@网名：”，模型写的只是一句话：
+/// 补上同样的“热评｜”标签，模型偶尔自己加的“读者评论：”之类的前缀先去掉。
+pub fn comment_line(comment: String) -> String {
+    let mut text = comment.trim();
+    for label in COMMENT_LABELS {
+        if let Some(rest) = text.strip_prefix(label) {
+            text = rest.trim_start();
+            break;
+        }
+    }
+    format!("热评｜{text}")
+}
+
+const COMMENT_LABELS: [&str; 6] = ["热评｜", "热评：", "热评:", "读者评论：", "读者评论:", "评论："];
+
 pub fn rein_in_scientist(text: String, open_conflict: bool) -> String {
     if open_conflict {
         rein_in(text, EMAIL_RUNAWAY_CHARS, EMAIL_KEPT_CHARS)
@@ -444,4 +459,19 @@ pub fn parse<T: DeserializeOwned + Draft>(json: &str) -> Result<T, AiError> {
 /// 把草稿写成 JSON 文本（剧本 LLM 用它产出和真实 LLM 同样格式的输出）。
 pub fn to_json<T: Serialize>(draft: &T) -> Result<String, AiError> {
     serde_json::to_string(draft).map_err(|error| AiError::InvalidResponse(error.to_string()))
+}
+
+/// 某个任务的回包，模块收不收：收下时为 `None`，不收时是原因。
+///
+/// 调用记录只知道“请求发出去了、回包到了”。回包到了却过不了上面的草稿校验时，模块按规则降级，
+/// 调用记录本身看不出原因；编排器记账时用它把原因补上。
+pub fn rejection(task: crate::ports::LlmTask, json: &str) -> Option<AiError> {
+    use crate::ports::LlmTask;
+    let outcome = match task {
+        LlmTask::BriefStatement => parse::<StatementBriefDraft>(json).map(|_| ()),
+        LlmTask::TurnTheatre => parse::<TheatreDraft>(json).map(|_| ()),
+        LlmTask::BriefDefense => parse::<DefenseBriefDraft>(json).map(|_| ()),
+        LlmTask::HearingReply => parse::<HearingReplyDraft>(json).map(|_| ()),
+    };
+    outcome.err()
 }

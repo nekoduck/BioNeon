@@ -473,13 +473,16 @@ pub fn turn_eval(facts: &TurnFacts, statement_en: &str) -> JevRequest {
                 keys::PUBLIC_EXCITEMENT,
                 "How excited will the general public be after this year's press statement? The \
                  public hears the press line, not the telemetry. While credibility is intact, a \
-                 confident, triumphant story excites them even in a bad year, thrills them in a \
-                 progress year and makes them euphoric over a breakthrough; once credibility is \
-                 burned it falls flat. Plain or candid reporting moves them exactly as far as \
+                 confident, triumphant story excites them even in a bad year, thrills them (not \
+                 merely excites them) in a progress year and makes them euphoric over a \
+                 breakthrough; once credibility is burned it falls flat. Plain or candid reporting moves them exactly as far as \
                  year_data does, however sober its tone: a breakthrough engages them, progress \
                  interests them, a flat or setback year bores them, a disaster disappoints them. \
-                 A year without a press conference stirs them a notch less than plain reporting \
-                 would.",
+                 Engaged is their ceiling: however good the numbers, plain or candid reporting \
+                 never excites the public; only a confident, triumphant story does. A year \
+                 without a press conference leaves them colder than any report would: at most \
+                 mildly interested over a breakthrough, indifferent over progress, bored in a \
+                 flat year, disappointed in a setback or disaster year.",
                 &[
                     "betrayed and angry",
                     "disappointed",
@@ -503,7 +506,9 @@ pub fn turn_eval(facts: &TurnFacts, statement_en: &str) -> JevRequest {
                  flat or a bad year bad, without reciting every number, and stays fully honest \
                  when it adds next steps or that the goal is still far off. A triumphant boast is \
                  selective but fair over a breakthrough, only noticeably rosy over progress (the \
-                 year really was good; the boast just inflates it), heavily overstated over a \
+                 year really was good; the boast just inflates it: 'a historic year', 'an \
+                 unstoppable spring' over a progress year is still only noticeably rosy, \
+                 however far the planet is from habitable), heavily overstated over a \
                  flat year, seriously misleading over a setback and a blatant \
                  cover-up over a disaster. A dated pledge (a 'military order') made in place of \
                  this year's results is such a boast, judged the same way. A routine update that skips the numbers is honest with \
@@ -550,20 +555,29 @@ pub fn turn_eval(facts: &TurnFacts, statement_en: &str) -> JevRequest {
                 keys::GOV_GRANT_APPROVED,
                 "Will the government science bureau approve this year's research grant? The \
                  bureau reads the raw data (year_data), not the press release, and funds \
-                 candour. Count YES for a candid report in any year short of a disaster, for a \
-                 plain routine update in a flat or better year, and for any statement in a \
-                 progress or breakthrough year. Count NO in a disaster year, however candid the \
-                 report; when the statement oversells a flat or setback year; when, in a flat or \
-                 worse year, it stakes the project on a dated pledge (a 'military order') instead \
-                 of reporting the results; when credibility is burned; and when there was no \
-                 press conference in anything but a breakthrough year.",
+                 candour; a project that reports nothing gets nothing. Grade the year by \
+                 year_data alone, not by the headlines: a year the planet froze over is a \
+                 disaster only if year_data says disaster. First, if \
+                 player_pr_statement says there was no press conference, count NO unless \
+                 year_data is a breakthrough: progress alone does not earn a grant for a \
+                 project that stayed silent. Otherwise count YES for a candid report in any \
+                 year short of a disaster, a setback year included: the bureau backs a team \
+                 that reports bad news straight, even the year the planet froze over. Count \
+                 YES for a plain routine update in a flat or better \
+                 year, and for any press statement in a progress or breakthrough year. Count \
+                 NO in a disaster year, however candid the report; when the statement \
+                 oversells a flat or setback year (a 'historic year' boast over a flat year \
+                 oversells it, even in the project's first year); when, in a flat or worse year, it stakes the \
+                 project on a dated pledge (a 'military order') instead of reporting the \
+                 results; and when credibility is burned.",
             ),
             JevQuestion::choice_described(
                 keys::DOMINANT_MEDIA_ANGLE,
                 "What will be the dominant news narrative on Earth this turn? A likely exposure \
                  of the press line beats everything; next, native_life crashing; next, a \
                  triumphant story that the public buys (credibility intact) or a genuine \
-                 breakthrough makes it a miracle; anything else is mediocre.",
+                 breakthrough makes it a miracle; anything else is mediocre, including a \
+                 sober or candid report of an ordinary progress year.",
                 &ANGLE_DESCRIPTIONS,
             ),
             JevQuestion::choice_described(

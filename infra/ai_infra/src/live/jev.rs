@@ -168,6 +168,7 @@ fn usage(json: &Value) -> Option<Usage> {
             .unwrap_or("")
             .to_owned(),
         input_tokens: tokens("input_tokens"),
+        cached_input_tokens: 0,
         output_tokens: tokens("output_tokens"),
         cost_usd: None,
     })

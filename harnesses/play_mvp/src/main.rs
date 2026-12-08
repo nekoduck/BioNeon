@@ -3,9 +3,10 @@
 //! 左屏外星观测站、右屏地球指挥部，一局 20 回合。体验台只通过 `ITurnOrchestrator` 驱动游戏、
 //! 只拿它给的 `GameView` / `TurnReport` 画屏幕：三个模块在编排器后面，体验台看不见它们。
 //!
-//! 用法：`cargo run -p play_mvp [-- [live] [stack] [随机种子]]`
-//! - 默认是硬编码装配：阶段一的真实仿真 + 阶段二、三的硬编码剧本，不发网络请求。
-//! - `live`：阶段二、三接真实 Jev / LLM（读环境变量里的 key）。
+//! 用法：`cargo run -p play_mvp [-- [scripted] [stack] [随机种子]]`
+//! - 默认是真实装配：阶段一的真实仿真 + 阶段二、三接真实 Jev / LLM（读环境变量里的 key），
+//!   装配失败时报错退出，不回退。
+//! - `scripted`：阶段二、三换成硬编码剧本，不发网络请求，同样的操作每次结果一样（回归基线）。
 //! - `stack`：两屏上下排（左屏在上、右屏在下），一行 73 格；默认左右并排，一行 149 格。
 //!   终端不够宽时自动上下排，游戏里输入 `w` 随时切换。
 
@@ -50,17 +51,18 @@ struct App {
 }
 
 fn main() {
-    let mut live = false;
+    let mut live = true;
     let mut stacked = false;
     let mut seed = DEFAULT_SEED;
     for arg in std::env::args().skip(1) {
         match arg.as_str() {
             "live" => live = true,
+            "scripted" => live = false,
             "stack" => stacked = true,
             other => match other.parse::<u64>() {
                 Ok(value) => seed = value,
                 Err(_) => {
-                    eprintln!("用法：play_mvp [live] [stack] [随机种子]（种子是非负整数）");
+                    eprintln!("用法：play_mvp [scripted] [stack] [随机种子]（种子是非负整数）");
                     std::process::exit(2);
                 }
             },
@@ -71,7 +73,7 @@ fn main() {
         match TurnOrchestrator::live_from_env(seed) {
             Ok(game) => Box::new(game),
             Err(reason) => {
-                eprintln!("真实 AI 后端装配失败：{reason}");
+                eprintln!("真实 AI 后端装配失败：{reason}（不想联网就加参数 scripted 用硬编码剧本）");
                 std::process::exit(2);
             }
         }

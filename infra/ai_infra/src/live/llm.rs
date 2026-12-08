@@ -1,6 +1,9 @@
 //! 真实 LLM 端口：HTTP 调用 Claude Messages API，用结构化输出（`output_config.format`）
 //! 保证回包就是符合任务 JSON Schema 的 JSON。
 //!
+//! 系统提示词分两块：任务指令在前、打上提示词缓存标记，每回合变化的 state 在后。同一个任务的指令
+//! 每次都一样，第二次起就从缓存里读，只按缓存价计费。
+//!
 //! 每个任务跑哪档模型、多大 effort、留多少输出预算，由任务自己的 [`LlmTask::profile`] 决定：
 //! - [`ModelTier::Light`] → Haiku，关掉思考（`disabled`）；
 //! - [`ModelTier::Strong`] → Sonnet，关掉思考（Sonnet 用 `between_tools`）。
@@ -27,9 +30,12 @@ pub const API_KEY_ENV: &str = "CLAUDE_KEY";
 const HAIKU: &str = "claude-haiku-5-5";
 const SONNET: &str = "claude-sonnet-5-5";
 
-/// 每百万 token 的美元价目（输入，输出）：Anthropic 官方一方 API 价目，2026 年 11 月。
-/// Haiku 的价目只对 10 万 token 以内的提示词成立，这里的提示词只有几千 token。
-const PRICES_PER_MTOK: [(&str, f64, f64); 2] = [(HAIKU, 0.10, 0.50), (SONNET, 2.0, 10.0)];
+/// 每百万 token 的美元价目（输入，输出，缓存读）：Anthropic 官方一方 API 价目，2026 年 11 月。
+/// 写缓存（5 分钟有效期）按输入价的 1.25 倍。Haiku 的价目只对 10 万 token 以内的提示词成立，
+/// 这里的提示词只有几千 token。
+const PRICES_PER_MTOK: [(&str, f64, f64, f64); 2] =
+    [(HAIKU, 0.10, 0.50, 0.01), (SONNET, 2.0, 10.0, 0.10)];
+const CACHE_WRITE_MULTIPLIER: f64 = 1.25;
 const TIMEOUT: Duration = Duration::from_secs(90);
 const MAX_ATTEMPTS: u32 = 3;
 
@@ -83,7 +89,14 @@ impl LiveLlm {
                 "effort": profile.effort.as_str(),
                 "format": { "type": "json_schema", "schema": request.task.output_schema() },
             },
-            "system": system_prompt(request),
+            "system": [
+                {
+                    "type": "text",
+                    "text": request.instruction,
+                    "cache_control": { "type": "ephemeral" },
+                },
+                { "type": "text", "text": state_block(request) },
+            ],
             "messages": [{ "role": "user", "content": "Produce the JSON now." }],
         })
     }
@@ -146,7 +159,7 @@ impl<T: LlmTask> LlmGenerator<T> for LiveLlm {
     }
 }
 
-/// 回包里的用量。没用提示词缓存；万一回包报了缓存 token，也按普通输入价算（只会高估）。
+/// 回包里的用量。`input_tokens` 只是没走缓存的那部分，写缓存、读缓存的 token 另报。
 fn usage(reply: &Value) -> Option<Usage> {
     let usage = reply.get("usage")?;
     let tokens = |field: &str| usage.get(field).and_then(Value::as_u64).unwrap_or(0);
@@ -155,19 +168,24 @@ fn usage(reply: &Value) -> Option<Usage> {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned();
-    let input_tokens = tokens("input_tokens")
-        + tokens("cache_creation_input_tokens")
-        + tokens("cache_read_input_tokens");
+    let uncached = tokens("input_tokens");
+    let written = tokens("cache_creation_input_tokens");
+    let read = tokens("cache_read_input_tokens");
     let output_tokens = tokens("output_tokens");
     let cost_usd = PRICES_PER_MTOK
         .iter()
-        .find(|(name, _, _)| model.starts_with(name))
-        .map(|(_, input_price, output_price)| {
-            (input_tokens as f64 * input_price + output_tokens as f64 * output_price) / 1e6
+        .find(|(name, ..)| model.starts_with(name))
+        .map(|(_, input_price, output_price, read_price)| {
+            (uncached as f64 * input_price
+                + written as f64 * input_price * CACHE_WRITE_MULTIPLIER
+                + read as f64 * read_price
+                + output_tokens as f64 * output_price)
+                / 1e6
         });
     Some(Usage {
         model,
-        input_tokens,
+        input_tokens: uncached + written + read,
+        cached_input_tokens: read,
         output_tokens,
         cost_usd,
     })
@@ -253,17 +271,19 @@ fn close_truncated_json(partial: &str) -> String {
     closed
 }
 
-/// 系统提示词 = 任务指令 + state（JSON 对象）。两家 LLM（主、兜底）看到的是同一份。
+/// 系统提示词 = 任务指令 + state（JSON 对象）。两家 LLM（主、兜底）看到的是同样的内容；
+/// Claude 这边分成两块发，好让指令走提示词缓存。
 pub(crate) fn system_prompt<T: LlmTask>(request: &LlmRequest<T>) -> String {
+    format!("{}\n\n{}", request.instruction, state_block(request))
+}
+
+/// 系统提示词里 state 那一块。
+fn state_block<T: LlmTask>(request: &LlmRequest<T>) -> String {
     let mut state = Map::new();
     for (key, value) in request.state.entries() {
         state.insert(key.clone(), Value::String(value.clone()));
     }
-    format!(
-        "{}\n\nState (JSON):\n{}",
-        request.instruction,
-        Value::Object(state)
-    )
+    format!("State (JSON):\n{}", Value::Object(state))
 }
 
 /// 指数退避：第 n 次重试前等 n × 500 毫秒。

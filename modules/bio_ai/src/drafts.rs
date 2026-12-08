@@ -247,3 +247,17 @@ pub fn parse<T: DeserializeOwned + Draft>(json: &str) -> Result<T, AiError> {
 pub fn to_json<T: Serialize>(draft: &T) -> Result<String, AiError> {
     serde_json::to_string(draft).map_err(|error| AiError::InvalidResponse(error.to_string()))
 }
+
+/// 某个任务的回包，模块收不收：收下时为 `None`，不收时是原因。
+///
+/// 调用记录只知道“请求发出去了、回包到了”。回包到了却过不了上面的草稿校验时，模块按规则降级，
+/// 调用记录本身看不出原因；编排器记账时用它把原因补上。
+pub fn rejection(task: crate::ports::LlmTask, json: &str) -> Option<AiError> {
+    use crate::ports::LlmTask;
+    let outcome = match task {
+        LlmTask::SummarizeIdea => parse::<IdeaSummaryDraft>(json).map(|_| ()),
+        LlmTask::DesignPatch => parse::<PatchDraft>(json).map(|_| ()),
+        LlmTask::InventMutation => parse::<MutationDraft>(json).map(|_| ()),
+    };
+    outcome.err()
+}

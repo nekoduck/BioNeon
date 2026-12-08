@@ -1,0 +1,18 @@
+# —— 进程一：玩 3 回合（中间魔改一株、发一发探针），存档，然后接着玩到第 6 回合 ——
+n b 2 3
+n b 1
+l 1 a
+t #1
+t #2
+x 2 #1
+l 3 p
+t #1
+save target/play_mvp/cross.json
+# —— 存档之后接着玩：这一段要和进程二读档后玩出来的一模一样 ——
+t #1
+t #1
+d #1
+t #1
+h
+save target/play_mvp/cross_continuous.json
+q
