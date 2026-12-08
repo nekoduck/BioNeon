@@ -133,7 +133,14 @@ def main():
         sys.exit('未识别到有效帧：请确认白色外框完整在画面内、画面不要太斜。')
     missing = [i + 1 for i in range(total) if i not in chunks]
     if missing:
-        sys.exit(f'还缺 {len(missing)} 帧: {missing}')
+        # 把缺帧之前的连续部分先解出来，方便确认已到手的内容
+        prefix = b''.join(chunks[i] for i in range(missing[0] - 1))
+        part = zlib.decompressobj().decompress(prefix).decode('utf-8', 'replace')
+        part_path = a.out + '.partial'
+        with open(part_path, 'w', encoding='utf-8', newline='') as f:
+            f.write(part)
+        print(f'第 1~{missing[0] - 1} 帧的内容已先解出 {len(part)} 字符 -> {part_path}')
+        sys.exit(f'还缺 {len(missing)} 帧: {missing}（再录一段，录够 1.5 轮循环；可把多段视频一起传给本脚本）')
 
     text = zlib.decompress(b''.join(chunks[i] for i in range(total))).decode('utf-8')
     with open(a.out, 'w', encoding='utf-8', newline='') as f:
