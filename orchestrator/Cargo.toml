@@ -1,0 +1,13 @@
+[package]
+name = "orchestrator"
+description = "[阶段四 · 编排器] 主循环状态机：按方案的总装时序串联各模块（目前接入星球侧的 eco_sim / bio_ai）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+contracts.workspace = true
