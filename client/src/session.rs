@@ -310,7 +310,8 @@ pub struct PendingSynthesis {
     job: AiJob,
 }
 
-/// 一次只开一个弹窗。
+/// 一次只开一个弹窗。系统要弹的窗口（年报、结局）走 [`Session::show_system_modal`]，
+/// 不会顶掉玩家自己开着的窗口。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Modal {
     None,
@@ -409,11 +410,20 @@ pub struct Session {
     next_marker: u64,
     pub toasts: Vec<Toast>,
     pub modal: Modal,
+    /// 系统要弹、但屏上正开着别的窗口，只好排队的那个窗口。见 [`Session::show_system_modal`]。
+    pending_modal: Option<Modal>,
+    /// 暂停菜单里的“返回标题”已经点过一次，再点一次就放弃本局。只在这次打开菜单期间有效：
+    /// 菜单一关（继续、点背景或按 Esc）就清掉，免得下次打开菜单时一点就把这一局扔了。
+    pub confirm_abandon: bool,
     pub workshop: WorkshopState,
     pub launch: LaunchState,
     pub auto_advance: bool,
     next_auto_at: f64,
-    /// 最近一次突变揭晓：`(年份, 时刻)`，年报里做揭晓动画。
+    /// 上一次 `tick` 的时刻：暂停时按两帧的间隔把过场和自动推进的计时往后挪。
+    last_tick: f64,
+    /// 最近一次突变揭晓：`(年份, 时刻)`，年报里从这一刻起做揭晓动画。
+    /// 时刻取玩家在年报里第一次看到这次突变的时候（带着突变的年报弹出，或突变回来时这一年的年报正开着），
+    /// 不取 AI 结果回来的时候：结果可能早就回来了，年报却还排在过场或别的窗口后面。
     pub mutation_reveal: Option<(u32, f64)>,
     pub selected_colony: Option<String>,
     pub hovered_colony: Option<String>,
@@ -448,10 +458,13 @@ impl Session {
             next_marker: 1,
             toasts: Vec::new(),
             modal: Modal::None,
+            pending_modal: None,
+            confirm_abandon: false,
             workshop: WorkshopState::default(),
             launch: LaunchState::default(),
             auto_advance: false,
             next_auto_at: 0.0,
+            last_tick: now,
             mutation_reveal: None,
             selected_colony: None,
             hovered_colony: None,
@@ -555,6 +568,45 @@ impl Session {
             born: now,
             popped: None,
         });
+    }
+
+    // ── 系统弹窗 ──
+
+    /// 系统要弹的窗口（年报、结局）都走这里，不直接改 `modal`：
+    /// - 屏上没有窗口：立刻弹出；
+    /// - 屏上开着别的窗口（工坊、发射台、档案、菌落详情、暂停菜单，或另一份年报）：先排队，
+    ///   等它关掉后的第一帧（`tick` 开头）再弹，不把玩家正在用的窗口顶掉；
+    /// - 排队位只有一个，后来的顶掉先来的；但结局压过年报：结局已经在屏上或在排队时，年报不再弹；
+    /// - 要弹的窗口已经在屏上（比如同一年的年报），什么也不做。
+    pub fn show_system_modal(&mut self, modal: Modal, now: f64) {
+        if self.modal == modal
+            || self.modal == Modal::Ending
+            || self.pending_modal == Some(Modal::Ending)
+        {
+            return;
+        }
+        if self.modal == Modal::None {
+            // 直接弹出的窗口同样顶掉排着的那个，免得玩家关掉它以后同一个窗口又弹一遍。
+            self.pending_modal = None;
+            self.present_modal(modal, now);
+        } else {
+            self.pending_modal = Some(modal);
+        }
+    }
+
+    /// 把系统窗口放到屏上。年报里已经写着这一年的突变时，揭晓动画从这一刻起算：
+    /// 玩家第一次看到这次突变就是现在。
+    fn present_modal(&mut self, modal: Modal, now: f64) {
+        if let Modal::Report(year) = modal
+            && self
+                .campaign
+                .reports()
+                .iter()
+                .any(|report| report.turn == year && report.mutation.is_some())
+        {
+            self.mutation_reveal = Some((year, now));
+        }
+        self.modal = modal;
     }
 
     // ── 备战 ──
@@ -720,8 +772,40 @@ impl Session {
 
     /// 每帧：取回 AI 结果、推进过场、自动推进。
     pub fn tick(&mut self, now: f64, settings: &Settings) {
-        // 演化判定。
-        if let Some(job) = self.evolution.as_mut()
+        let dt = (now - self.last_tick).max(0.0);
+        self.last_tick = now;
+        // 暂停菜单写着 PAUSED：过场和自动推进的计时跟着往后挪，这一局停在原地。
+        // 后台的 AI 调用停不下来，照常跑完，结果等回到指挥中心再落账。
+        if self.modal == Modal::Menu {
+            if let Some(turnover) = self.turnover.as_mut() {
+                turnover.start += dt;
+            }
+            self.next_auto_at += dt;
+            return;
+        }
+
+        // 排队的系统窗口：玩家关掉手上的窗口后的第一帧弹出，排在这一帧新要弹的窗口前面。
+        if self.modal == Modal::None
+            && let Some(modal) = self.pending_modal.take()
+        {
+            self.present_modal(modal, now);
+        }
+
+        // 年度过场。排在演化判定前面：过场结束的这一帧就能把判定结果落账，
+        // 年报一弹出就是这一年最终的样子。
+        if self
+            .turnover
+            .as_ref()
+            .is_some_and(|turnover| turnover.finished(now))
+            && let Some(turnover) = self.turnover.take()
+        {
+            self.finish_turnover(&turnover, now, settings);
+        }
+
+        // 演化判定。过场播完才取结果：突变的气泡、通知和年报都排在火箭落地之后，
+        // 不会盖住过场，也不会抢在年报前面揭晓。推进和发射在过场里本来就不行，晚几秒落账没有代价。
+        if self.turnover.is_none()
+            && let Some(job) = self.evolution.as_mut()
             && let Some(result) = job.try_finish()
         {
             self.evolution = None;
@@ -750,18 +834,10 @@ impl Session {
             self.synthesis = None;
             match self.campaign.apply_ai_result(result) {
                 Ok(()) => self.on_synthesis(ticket, now),
+                // 结局之后才回来的合成已经作废，悄悄丢掉，不往结局画面上弹通知。
+                Err(_) if self.campaign.is_over() => {}
                 Err(error) => self.toast(Tone::Bad, "合成结果没能落账", error, now),
             }
-        }
-
-        // 年度过场。
-        if self
-            .turnover
-            .as_ref()
-            .is_some_and(|turnover| turnover.finished(now))
-            && let Some(turnover) = self.turnover.take()
-        {
-            self.finish_turnover(&turnover, now, settings);
         }
 
         // 自动推进。
@@ -808,10 +884,13 @@ impl Session {
             ),
             now,
         );
-        self.mutation_reveal = Some((year, now));
-        if self.auto_advance {
-            self.auto_advance = false;
-            self.modal = Modal::Report(year);
+        // 突变总要让玩家在年报里看到：不管年报开关、自动推进开没开，都弹出（或排队）这一年的年报，
+        // 自动推进也在这里停下。这一年的年报已经开着，就让演化一栏就地翻开。
+        self.auto_advance = false;
+        if self.modal == Modal::Report(year) {
+            self.mutation_reveal = Some((year, now));
+        } else {
+            self.show_system_modal(Modal::Report(year), now);
         }
     }
 
@@ -937,15 +1016,16 @@ impl Session {
             );
         }
 
+        // 这一年的突变要等过场结束才落账，到时由 on_mutation 另外弹年报，这里只看灭绝和结局。
         let notable = !report.extinctions.is_empty() || self.campaign.is_over();
         if self.campaign.is_over() {
             self.auto_advance = false;
-            self.modal = Modal::Ending;
+            self.show_system_modal(Modal::Ending, now);
         } else if self.auto_advance && !notable {
             self.next_auto_at = now + 1.4;
         } else if settings.yearly_report || notable {
             self.auto_advance = false;
-            self.modal = Modal::Report(year);
+            self.show_system_modal(Modal::Report(year), now);
         }
     }
 

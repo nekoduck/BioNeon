@@ -699,7 +699,10 @@ fn bottom_bar(frame: &Frame, session: &mut Session, screen: Rect) {
                         session.modal = Modal::Launch;
                     }
                     if !can_launch {
-                        launch.on_hover_text(if session.campaign.designs().is_empty() {
+                        // 结局先说：那时没有判定要等，基因工坊也关门了，后两句都不成立。
+                        launch.on_hover_text(if over {
+                            "本局已经结束，不能再发射。"
+                        } else if session.campaign.designs().is_empty() {
                             "设计库是空的：先去基因工坊登记一份设计。"
                         } else {
                             "演化判定回来之前不能发射。"

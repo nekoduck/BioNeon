@@ -25,6 +25,26 @@ const ENDING_WEIGHT: f64 = 1.0;
 const MUTATION_WEIGHT: f64 = 0.8;
 const PUSH_WEIGHT: f64 = 0.4;
 
+/// eco_sim 点名一株菌的事实句式：`<开头>'<名字>' (<编号>)<接续>……`，每项是 `(开头, 接续)`。
+/// 照抄 eco_sim engine.rs 的原文（连 "A ark" 也照抄）。名字是玩家起的，或者带着 LLM 起的性状名，
+/// 补丁说明是 LLM 写的，都可能夹带 "(S01)"、"crashed" 这样的字样，所以认事件时锚定整段句式，
+/// 不在整句里找子串。
+const STRAIN_FACTS: [(&str, &str); 8] = [
+    PROBE_CRASH_FACT,
+    ("A probe resupplied strain ", ": biomass "),
+    ("A ark resupplied strain ", ": biomass "),
+    ("A probe delivered strain ", " with biomass "),
+    ("A ark delivered strain ", " with biomass "),
+    ("Strain ", " was patched: "),
+    ("Strain ", " went extinct: "),
+    ("Strain ", " declined from "),
+];
+/// 探针坠毁：接续一直写到句尾。
+const PROBE_CRASH_FACT: (&str, &str) = (
+    "A probe carrying strain ",
+    " crashed on landing; nothing was delivered.",
+);
+
 // ───────────────────────── 设计、在轨菌株、发射 ─────────────────────────
 
 /// 一份菌株设计是怎么来的。
@@ -610,8 +630,11 @@ impl Campaign {
             }
         }
         for colony in &mut self.colonies {
-            let tag = format!("({})", colony.spec.id);
-            if let Some(line) = events.iter().rev().find(|line| line.fact_en.contains(&tag)) {
+            if let Some(line) = events
+                .iter()
+                .rev()
+                .find(|line| names_strain(line, &colony.spec))
+            {
                 colony.last_report_zh = Some(line.display_zh.clone());
             } else if delta
                 .strain_biomass
@@ -687,7 +710,6 @@ impl Campaign {
             .iter_mut()
             .filter(|launch| launch.turn == year && launch.outcome == LandingOutcome::InTransit)
         {
-            let tag = format!("({})", launch.design_id);
             let crashed_so_far = news
                 .iter()
                 .filter(|item| item.design_id == launch.design_id)
@@ -695,7 +717,7 @@ impl Campaign {
                 .sum::<u32>() as usize;
             let crash_reports = events
                 .iter()
-                .filter(|line| line.fact_en.contains("crashed") && line.fact_en.contains(&tag))
+                .filter(|line| reports_probe_crash(line, &launch.design_id))
                 .count();
             launch.outcome = if launch.tier == PayloadTier::Probe && crashed_so_far < crash_reports
             {
@@ -735,15 +757,21 @@ impl Campaign {
             AiResult::Evolution { turn, mutation } => self.resolve_evolution(turn, mutation),
             AiResult::Synthesis {
                 ticket,
+                turn,
                 target,
                 base,
                 idea_zh,
                 result,
             } => {
+                // 合成在后台跑，玩家等结果时照样能一路推进到结局；结局之后回来的结果
+                // 不能再往账本、合成记录和结局统计里添东西。
+                if self.is_over() {
+                    return Err("本局已经结束，这次合成作废".to_owned());
+                }
                 self.ledger.extend(result.events.iter().cloned());
                 self.syntheses.push(SynthesisRecord {
                     ticket,
-                    turn: self.turn(),
+                    turn,
                     target,
                     base: *base,
                     idea_zh,
@@ -842,12 +870,35 @@ fn ending_event(turn: u32, ending: Ending) -> WorldEvent {
             turn,
             SourceModule::Orchestrator,
             ENDING_WEIGHT,
+            // 和 HUD、结局画面一样保留一位小数：取整会把 79.6 写成 80，紧挨着“未达胜利线”。
             format!(
-                "The {MVP_TOTAL_TURNS}-year project window closed with habitability {habitability:.0} (best {best_habitability:.0})."
+                "The {MVP_TOTAL_TURNS}-year project window closed with habitability {habitability:.1} (best {best_habitability:.1})."
             ),
             format!(
-                "{MVP_TOTAL_TURNS} 年项目期满：宜居指数 {habitability:.0}（最高 {best_habitability:.0}），未达胜利线"
+                "{MVP_TOTAL_TURNS} 年项目期满：宜居指数 {habitability:.1}（最高 {best_habitability:.1}），未达胜利线"
             ),
         ),
     }
+}
+
+/// 这条事件是不是 eco_sim 点名 `strain` 的那一句：开头、`'名字' (编号)`、接续都要从句首起逐字对上。
+/// LLM 写的补丁说明排在接续之后，碰不到句首这一段。
+fn names_strain(line: &WorldEvent, strain: &StrainSpec) -> bool {
+    let tag = format!("'{}' ({})", strain.name, strain.id);
+    line.source_module == SourceModule::EcoSim
+        && STRAIN_FACTS.iter().any(|&(lead, follow)| {
+            line.fact_en
+                .strip_prefix(lead)
+                .and_then(|rest| rest.strip_prefix(tag.as_str()))
+                .is_some_and(|rest| rest.starts_with(follow))
+        })
+}
+
+/// 这条事件是不是 eco_sim 报 `design_id` 的一枚探针坠毁。这一句里只有名字是变的，
+/// 编号紧挨着固定的句尾，所以锚住句首和句尾就够了：名字里写什么都改不了结尾的编号。
+fn reports_probe_crash(line: &WorldEvent, design_id: &str) -> bool {
+    let (lead, follow) = PROBE_CRASH_FACT;
+    line.source_module == SourceModule::EcoSim
+        && line.fact_en.starts_with(lead)
+        && line.fact_en.ends_with(&format!("' ({design_id}){follow}"))
 }

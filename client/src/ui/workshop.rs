@@ -491,6 +491,16 @@ fn preview(ui: &mut Ui, session: &mut Session) {
             if session.campaign.designs().is_empty() {
                 ui.label(RichText::new("还没有设计。").color(FAINT));
             }
+            // 点卡片去发射台，和底栏的发射台按钮一样只在备战阶段（结局之后也不行）；
+            // 去不了时悬停写明原因，不许诺点了没反应的事。
+            let launchable = session.campaign.phase() == orchestrator::Phase::Planning;
+            let hint = if launchable {
+                "点击：去发射台发射它"
+            } else if session.campaign.is_over() {
+                "本局已经结束，不能再发射。"
+            } else {
+                "演化判定回来之前不能发射。"
+            };
             let mut launch_target = None;
             for design in session.campaign.designs().iter().rev() {
                 let color = category_color(design.spec.category);
@@ -541,15 +551,14 @@ fn preview(ui: &mut Ui, session: &mut Session) {
                         ui.id().with(("design", design.id())),
                         Sense::click(),
                     )
-                    .on_hover_text("点击：去发射台发射它");
+                    .on_hover_text(hint);
                 if response.clicked() {
                     launch_target = Some(design.id().to_owned());
                 }
                 ui.add_space(3.0);
             }
             if let Some(id) = launch_target
-                && session.campaign.phase() == orchestrator::Phase::Planning
-                && !session.campaign.is_over()
+                && launchable
             {
                 session.launch.design = Some(id);
                 session.modal = Modal::Launch;
@@ -809,8 +818,11 @@ fn synthesis_form(ui: &mut Ui, frame: &Frame, session: &mut Session) {
     });
     ui.add_space(8.0);
     let busy = session.synthesis.is_some();
-    let ready =
-        session.workshop.target.is_some() && !session.workshop.idea.trim().is_empty() && !busy;
+    let over = session.campaign.is_over();
+    let ready = session.workshop.target.is_some()
+        && !session.workshop.idea.trim().is_empty()
+        && !busy
+        && !over;
     if neon_button(
         ui,
         if busy { "合成中…" } else { "提交合成" },
@@ -826,6 +838,10 @@ fn synthesis_form(ui: &mut Ui, frame: &Frame, session: &mut Session) {
             Ok(()) => session.workshop.message = None,
             Err(error) => session.workshop.message = Some((Tone::Bad, error)),
         }
+    }
+    // 结局之后编排器不再接合成任务：先把按钮灰掉、写明原因，不让玩家点了才收到报错。
+    if over {
+        ui.label(RichText::new("本局已经结束，不能再提交合成。").color(AMBER));
     }
     if let Some(pending) = &session.synthesis {
         let elapsed = frame.now - pending.started;

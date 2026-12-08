@@ -70,6 +70,8 @@ pub enum AiResult {
     },
     Synthesis {
         ticket: u64,
+        /// 提交的年份，取自任务的星球快照：结果回来时玩家可能已经推进了几年。
+        turn: u32,
         target: SynthesisTarget,
         base: Box<StrainSpec>,
         idea_zh: String,
@@ -107,6 +109,7 @@ impl AiTask {
                 let result = bio.synthesize_custom_strain(&base, &idea_zh, &planet);
                 AiResult::Synthesis {
                     ticket,
+                    turn: planet.turn,
                     target,
                     base: Box::new(base),
                     idea_zh,
@@ -128,9 +131,10 @@ impl AiTask {
                 target,
                 base,
                 idea_zh,
-                ..
+                planet,
             } => AiResult::Synthesis {
                 ticket: *ticket,
+                turn: planet.turn,
                 target: target.clone(),
                 base: Box::new(base.clone()),
                 idea_zh: idea_zh.clone(),

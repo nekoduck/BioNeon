@@ -7,10 +7,11 @@ use bevy_egui::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, Id, Layout, RichText, ScrollArea,
     Sense, Stroke, StrokeKind, Ui, vec2,
 };
-use contracts::{PayloadTier, StrainSpec};
-use eco_sim::ecology::{ATP_BUDGET, Fitness, starvation_survival};
+use contracts::{PayloadTier, StrainCategory, StrainSpec};
+use eco_sim::ecology::{ATP_BUDGET, BIOMASS_CAP, Fitness, VIRUS_HOST_YIELD, starvation_survival};
+use eco_sim::genes;
 use eco_sim::launch::{ARK_BIOMASS, PROBE_BIOMASS, PROBE_CRASH_CHANCE};
-use orchestrator::Phase;
+use orchestrator::{Campaign, Design, Phase, apply_modifiers};
 
 use super::Frame;
 use crate::session::{Modal, Session, WorkshopTab};
@@ -32,9 +33,13 @@ pub fn draw(frame: &Frame, session: &mut Session) {
                 ui.label(RichText::new("发射台").font(bold(24.0)).color(INK));
                 ui.label(RichText::new("LAUNCH PAD").font(display(13.0)).color(FAINT));
                 ui.add_space(12.0);
-                ui.label(
-                    RichText::new(format!("第 {} 年 · 备战", session.campaign.turn())).color(DIM),
-                );
+                // 结局之后没有下一年要备战：turn() 已经是最后结算的那年再加一。
+                let status = if session.campaign.is_over() {
+                    "本局已经结束".to_owned()
+                } else {
+                    format!("第 {} 年 · 备战", session.campaign.turn())
+                };
+                ui.label(RichText::new(status).color(DIM));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if tab_button(ui, "关闭  Esc", false, DIM).clicked() {
                         close = true;
@@ -81,6 +86,11 @@ fn empty(ui: &mut Ui, session: &mut Session) {
     ui.add_space(30.0);
     ui.vertical_centered(|ui| {
         ui.label(RichText::new("设计库是空的").font(bold(18.0)).color(INK));
+        // 结局之后基因工坊也关门了（底栏按钮和快捷键 G 都不让进），这里不再指路过去。
+        if session.campaign.is_over() {
+            ui.label(RichText::new("本局已经结束，不能再发射。").color(DIM));
+            return;
+        }
         ui.label(RichText::new("先去基因工坊，用底盘和预设基因拼一株菌。").color(DIM));
         ui.add_space(12.0);
         if neon_button(ui, "打开基因工坊", NEON, true, vec2(220.0, 40.0)).clicked() {
@@ -144,12 +154,14 @@ fn design_list(ui: &mut Ui, session: &mut Session) {
                     bold(14.5),
                     if selected { Color32::WHITE } else { INK },
                 );
-                let fit = Fitness::of(&design.spec, &planet).environment();
-                let atp_bad = design.spec.atp_cost > ATP_BUDGET;
+                // 摘要和右边的体检用同一套数值：落过地的设计按菌落现在的性状结算，不按蓝图。
+                let spec = settled_spec(&session.campaign, design);
+                let fit = Fitness::of(&spec, &planet).environment();
+                let atp_bad = spec.atp_cost > ATP_BUDGET;
                 let summary = format!(
                     "{} · ATP {:.1}{} · 环境适应 {:.0}%",
-                    text::category_zh(design.spec.category),
-                    design.spec.atp_cost,
+                    text::category_zh(spec.category),
+                    spec.atp_cost,
                     if atp_bad { " 超支" } else { "" },
                     fit * 100.0
                 );
@@ -192,14 +204,16 @@ fn launch_panel(ui: &mut Ui, frame: &Frame, session: &mut Session) -> bool {
     let Some(design) = session.campaign.design(&design_id) else {
         return false;
     };
-    let spec = design.spec.clone();
+    let spec = settled_spec(&session.campaign, design);
+    let inherited = inherited_note(&session.campaign, design, &spec);
     let planet = session.campaign.planet().clone();
     let color = category_color(spec.category);
+    let no_rivalry = no_native_rivalry(&spec, &planet);
 
     theme_section(ui, "② 载荷");
     ui.horizontal(|ui| {
         for tier in [PayloadTier::Probe, PayloadTier::Ark] {
-            if tier_card(ui, tier, session.launch.tier == tier).clicked() {
+            if tier_card(ui, tier, session.launch.tier == tier, no_rivalry).clicked() {
                 session.launch.tier = tier;
             }
         }
@@ -217,21 +231,41 @@ fn launch_panel(ui: &mut Ui, frame: &Frame, session: &mut Session) -> bool {
     });
     let count = session.launch.count;
     let tier = session.launch.tier;
-    let expected = match tier {
-        PayloadTier::Probe => count as f64 * PROBE_BIOMASS * (1.0 - PROBE_CRASH_CHANCE),
-        PayloadTier::Ark => count as f64 * ARK_BIOMASS,
+    let expected = expected_delivery(tier, count);
+    // 病毒养不到生态位上限：eco_sim 按宿主多少给它定容量，这里照同一个式子算这一年结算时的上限。
+    let hosts = (spec.category == StrainCategory::Virus).then(|| virus_hosts(&session.campaign));
+    let cap = match hosts {
+        Some(hosts) => format!(
+            "病毒上限约 {:.0}",
+            (hosts * VIRUS_HOST_YIELD).min(BIOMASS_CAP)
+        ),
+        None => format!("生态位上限 {BIOMASS_CAP:.0}"),
     };
     ui.label(
         RichText::new(format!(
-            "预计送达菌量约 {expected:.0}（生态位上限 100）。同一年同一份设计的多发火箭会落进同一片菌落。"
+            "预计送达菌量约 {expected:.0}（{cap}）。同一年同一份设计的多发火箭会落进同一片菌落。"
         ))
         .font(body(12.0))
         .color(DIM),
     );
+    if let Some(hosts) = hosts {
+        ui.label(
+            RichText::new(format!(
+                "病毒靠宿主繁殖：宿主是本土菌和己方的细菌、真菌，这一年结算时约 {hosts:.0}；\
+                 上限是宿主的 {VIRUS_HOST_YIELD:.0} 倍、不超过 {BIOMASS_CAP:.0}，\
+                 菌量超过上限就会因宿主不足而萎缩。"
+            ))
+            .font(body(12.0))
+            .color(DIM),
+        );
+    }
 
     ui.add_space(10.0);
     theme_section(ui, "④ 着陆前体检");
     forecast(ui, &spec, &planet);
+    if let Some(note) = inherited {
+        ui.label(RichText::new(note).font(body(12.0)).color(VIOLET));
+    }
 
     let anchored = session.campaign.colony(&design_id).is_some()
         || session
@@ -276,7 +310,13 @@ fn launch_panel(ui: &mut Ui, frame: &Frame, session: &mut Session) -> bool {
         }
     }
     if !phase_ok {
-        ui.label(RichText::new("这一年正在结算，等它结束再发射。").color(AMBER));
+        // 结局之后再没有“结算完”的那一刻，不能叫玩家等。
+        let reason = if session.campaign.is_over() {
+            "本局已经结束，不能再发射。"
+        } else {
+            "这一年正在结算，等它结束再发射。"
+        };
+        ui.label(RichText::new(reason).color(AMBER));
     }
     ui.add_space(4.0);
     ui.label(
@@ -287,7 +327,13 @@ fn launch_panel(ui: &mut Ui, frame: &Frame, session: &mut Session) -> bool {
     launched
 }
 
-fn tier_card(ui: &mut Ui, tier: PayloadTier, selected: bool) -> egui::Response {
+/// `no_rivalry`：这份设计落地后不用和本土菌抢地盘的原因（见 [`no_native_rivalry`]）。
+fn tier_card(
+    ui: &mut Ui,
+    tier: PayloadTier,
+    selected: bool,
+    no_rivalry: Option<&str>,
+) -> egui::Response {
     let (title, english, lines): (&str, &str, [String; 3]) = match tier {
         PayloadTier::Probe => (
             "小型探针",
@@ -295,7 +341,7 @@ fn tier_card(ui: &mut Ui, tier: PayloadTier, selected: bool) -> egui::Response {
             [
                 format!("送达菌量 {PROBE_BIOMASS:.0}"),
                 format!("{:.0}% 概率坠毁", PROBE_CRASH_CHANCE * 100.0),
-                "落地就要和本土菌抢地盘".to_owned(),
+                no_rivalry.unwrap_or("落地就要和本土菌抢地盘").to_owned(),
             ],
         ),
         PayloadTier::Ark => (
@@ -304,7 +350,9 @@ fn tier_card(ui: &mut Ui, tier: PayloadTier, selected: bool) -> egui::Response {
             [
                 format!("送达菌量 {ARK_BIOMASS:.0}"),
                 "不会坠毁".to_owned(),
-                "自带基质，着陆当年不受本土菌排挤".to_owned(),
+                no_rivalry
+                    .unwrap_or("自带基质，着陆当年不受本土菌排挤")
+                    .to_owned(),
             ],
         ),
     };
@@ -380,12 +428,15 @@ fn forecast(ui: &mut Ui, spec: &StrainSpec, planet: &contracts::PlanetSnapshot) 
             ),
             fitness.rad_fit,
         ),
+        // 这一行的百分比是饥饿存活率，不是代谢活性里的能量项：超支时两者不同（存活率按世代连乘，
+        // 掉得快得多），所以把超支比例也写出来，下面代谢活性的式子才对得上。
         (
             "能量",
             if spec.atp_cost > ATP_BUDGET {
                 format!(
-                    "能耗 {:.1}，每年只剩 {:.1}% 能熬过饥饿",
+                    "能耗 {:.1}，超支 {:.0}%，每年只剩 {:.1}% 能熬过饥饿",
                     spec.atp_cost,
+                    fitness.atp_overload * 100.0,
                     survival * 100.0
                 )
             } else {
@@ -395,7 +446,7 @@ fn forecast(ui: &mut Ui, spec: &StrainSpec, planet: &contracts::PlanetSnapshot) 
         ),
         (
             "代谢活性",
-            "以上三项相乘：决定它改造大气的力度".to_owned(),
+            "温度 × 辐射 × (1 − ATP 超支比例)：决定它改造大气的力度".to_owned(),
             fitness.metabolic(),
         ),
     ];
@@ -424,6 +475,108 @@ fn forecast(ui: &mut Ui, spec: &StrainSpec, planet: &contracts::PlanetSnapshot) 
     if fitness.environment() < 0.05 {
         ui.label(RichText::new("现在的环境几乎容不下它：落地后很可能一年内灭绝。").color(DANGER));
     }
+}
+
+/// 这份设计现在发射，落地后 eco_sim 按哪套性状结算。
+///
+/// eco_sim 投放时先按编号找已有的那株菌（活着的、灭绝的都算），找到了就只加菌量，送上去的菌沿用
+/// 它落地后打上的补丁；结算时排队的补丁又赶在算适应度之前写进去。所以落过地的设计要按菌落的数值、
+/// 再叠上排队的补丁来算。没落过地的按蓝图：这一年先发的火箭在引擎里建的那株也是照蓝图建的，
+/// 补丁又只排给活着的菌落，轮不到它。菌量照蓝图记 0：体检只看性状，也好直接和蓝图比有没有变。
+fn settled_spec(campaign: &Campaign, design: &Design) -> StrainSpec {
+    let Some(colony) = campaign.colony(design.id()) else {
+        return design.spec.clone();
+    };
+    let mut spec = StrainSpec {
+        biomass: design.spec.biomass,
+        ..colony.spec.clone()
+    };
+    for item in campaign
+        .queued_patches()
+        .iter()
+        .filter(|item| item.patch.target_strain_id == design.id())
+    {
+        apply_modifiers(&mut spec, &item.patch.modifiers);
+    }
+    spec
+}
+
+/// 这批菌沿用已有菌落的性状、而那套性状又和蓝图不一样时，体检的数就和设计库里的对不上，要说清楚。
+fn inherited_note(campaign: &Campaign, design: &Design, settled: &StrainSpec) -> Option<String> {
+    let colony = campaign.colony(design.id())?;
+    if *settled == design.spec {
+        return None;
+    }
+    let pending = campaign
+        .queued_patches()
+        .iter()
+        .any(|item| item.patch.target_strain_id == design.id());
+    let patches = match (!colony.patches.is_empty(), pending) {
+        (true, true) => "落地后获得的和待生效的补丁",
+        (true, false) => "落地后获得的补丁",
+        (false, _) => "待生效的补丁",
+    };
+    let joins = if colony.alive() {
+        "增援会并入在轨的菌落"
+    } else {
+        "重新投放会让已灭绝的菌落复活"
+    };
+    Some(format!(
+        "{joins}，沿用菌落的性状（含{patches}），不按设计蓝图结算；上面的体检就是按这套数值算的。"
+    ))
+}
+
+/// 落地后为什么不用和本土菌抢地盘；`None` 表示要抢。照 eco_sim `step_colony` 的竞争项：
+/// 病毒、带压制本土菌基因的菌株不计竞争，其余按本土菌量算，本土菌绝迹后也是 0。
+/// 不用抢的时候，探针“抢地盘”和方舟营养基质“挡住排挤”都无从谈起，卡片上换成原因。
+fn no_native_rivalry(
+    spec: &StrainSpec,
+    planet: &contracts::PlanetSnapshot,
+) -> Option<&'static str> {
+    if spec.category == StrainCategory::Virus {
+        Some("病毒靠宿主繁殖，不和本土菌抢地盘")
+    } else if genes::native_suppress_rate(spec) > 0.0 {
+        Some("它能压制本土菌，不怕被挤占")
+    } else if planet.native_biomass <= 0.0 {
+        Some("本土菌已经绝迹，没有谁来抢地盘")
+    } else {
+        None
+    }
+}
+
+/// 期望送达的菌量：探针扣掉坠毁的概率。
+fn expected_delivery(tier: PayloadTier, count: u32) -> f64 {
+    let each = match tier {
+        PayloadTier::Probe => PROBE_BIOMASS * (1.0 - PROBE_CRASH_CHANCE),
+        PayloadTier::Ark => ARK_BIOMASS,
+    };
+    count as f64 * each
+}
+
+/// 这一年结算时病毒能感染的宿主，照 eco_sim `step_turn`：本土菌加己方细菌、真菌的菌量。
+/// 这一年发出的火箭投放时就在引擎里加上了菌量，结算时一并算作宿主；镜像的菌量要到结算才更新，
+/// 所以按期望送达量补上，同一株照样封顶在生态位上限。
+fn virus_hosts(campaign: &Campaign) -> f64 {
+    let mut own: Vec<(&str, f64)> = campaign
+        .colonies()
+        .iter()
+        .filter(|colony| colony.spec.category != StrainCategory::Virus)
+        .map(|colony| (colony.id(), colony.spec.biomass))
+        .collect();
+    for launch in campaign.in_transit() {
+        if campaign
+            .design(&launch.design_id)
+            .is_none_or(|design| design.spec.category == StrainCategory::Virus)
+        {
+            continue;
+        }
+        let payload = expected_delivery(launch.tier, 1);
+        match own.iter_mut().find(|(id, _)| *id == launch.design_id) {
+            Some((_, biomass)) => *biomass = (*biomass + payload).min(BIOMASS_CAP),
+            None => own.push((launch.design_id.as_str(), payload)),
+        }
+    }
+    campaign.planet().native_biomass + own.iter().map(|(_, biomass)| biomass).sum::<f64>()
 }
 
 fn theme_section(ui: &mut Ui, title: &str) {

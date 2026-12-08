@@ -7,10 +7,12 @@ use crate::session::{Backend, Game, Modal};
 use crate::theme::{body, bold, display, modal_frame, neon_button, palette::*, tab_button};
 
 pub fn draw_menu(frame: &Frame, game: &mut Game) {
-    let confirm_id = Id::new("menu_confirm_title");
-    let mut confirm = frame
-        .ctx
-        .data_mut(|data| *data.get_temp_mut_or_default::<bool>(confirm_id));
+    // 二次确认记在这一局上，不记在 egui 的临时内存里：按 Esc 关菜单不经过这里，
+    // 由 `play` 在菜单关着的每一帧清掉；放弃本局或新开一局时它跟着旧的一局一起扔掉。
+    let mut confirm = game
+        .session
+        .as_ref()
+        .is_some_and(|session| session.confirm_abandon);
     let mut action = None;
     let response = egui::Modal::new(Id::new("pause_menu"))
         .frame(modal_frame())
@@ -95,9 +97,9 @@ pub fn draw_menu(frame: &Frame, game: &mut Game) {
         Some(MenuAction::Quit) => game.exit_requested = true,
         None => {}
     }
-    frame
-        .ctx
-        .data_mut(|data| data.insert_temp(confirm_id, confirm));
+    if let Some(session) = game.session.as_mut() {
+        session.confirm_abandon = confirm;
+    }
 }
 
 enum MenuAction {
@@ -166,7 +168,7 @@ pub fn draw_settings(frame: &Frame, game: &mut Game) {
             ui.add_space(4.0);
             ui.checkbox(&mut settings.yearly_report, "每年结算后弹出年度简报");
             ui.label(
-                RichText::new("关掉后只在灭绝、突变或结局时弹出。")
+                RichText::new("关掉后（以及自动推进时）只在灭绝或突变时弹出，结局画面照常弹出。")
                     .font(body(11.5))
                     .color(FAINT),
             );

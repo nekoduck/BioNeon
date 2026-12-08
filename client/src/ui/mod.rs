@@ -15,6 +15,7 @@ mod workshop;
 use bevy::prelude::*;
 use bevy_egui::EguiContexts;
 use bevy_egui::egui::{self, Key, Pos2, pos2};
+use orchestrator::Phase;
 
 use crate::scene::{MainCamera, OrbitCamera, PLANET_RADIUS, PlanetClock};
 use crate::session::{Game, Modal, Screen, Session, Tone};
@@ -148,10 +149,19 @@ fn play(frame: &Frame, game: &mut Game, view: &mut PlanetView) {
         game.screen = Screen::Title;
         return;
     };
+    // 选中高亮（名牌和星球上的光圈）跟着菌落详情窗口走：按 Esc 关掉详情不经过 draw_colony，
+    // 在这里清掉。赶在 HUD 画名牌之前清，关掉的这一帧名牌就不再高亮。
+    if !matches!(session.modal, Modal::Colony(_)) {
+        session.selected_colony = None;
+    }
     hud::draw(frame, session, &game.settings, view);
     // 工坊里的就地提示只在这次打开工坊期间有效。
     if session.modal != Modal::Workshop {
         session.workshop.message = None;
+    }
+    // “返回标题”的二次确认也只在这次打开菜单期间有效：按 Esc 关菜单不经过 draw_menu。
+    if session.modal != Modal::Menu {
+        session.confirm_abandon = false;
     }
     match session.modal.clone() {
         Modal::None => {}
@@ -193,10 +203,12 @@ fn shortcuts(frame: &Frame, game: &mut Game, view: &mut PlanetView) {
             if pressed(Key::Space) {
                 try_advance(session, frame.now);
             }
-            if pressed(Key::G) {
+            // 和底栏按钮一样看结局和阶段：结局之后工坊关门；发射台只在备战阶段开，结局也就排除在外。
+            // 只有设计库空着时比按钮宽：发射台照样打开，那里会指路去基因工坊。
+            if pressed(Key::G) && !session.campaign.is_over() {
                 session.modal = Modal::Workshop;
             }
-            if pressed(Key::L) {
+            if pressed(Key::L) && session.campaign.phase() == Phase::Planning {
                 session.modal = Modal::Launch;
             }
             if pressed(Key::A) {
