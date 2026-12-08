@@ -2,11 +2,13 @@
 //!
 //! 草稿只是建议：数值要先过 `policy` 的钳制，目标菌株要先核对是否还活着，才会进契约类型。
 //!
-//! 解析分两步，缺一不可：先按结构反序列化，再做语义自检（[`Draft::check`]）。
+//! 解析分三步：先按结构反序列化，再整理写法（[`Draft::normalize`]：中文里的半角标点换成全角），
+//! 最后做语义自检（[`Draft::check`]）。
 //! 结构化输出的 JSON Schema 管不住语义——它不支持 `minLength` 之类的约束，
 //! 一份字段齐全但全是空字符串的 JSON 照样合法——所以“必填文本不能为空、`_zh` 字段确实是中文、补丁必须真的改了点什么”
 //! 由 Code 在这里统一把关，剧本与真实两套后端走同一道检查。
 
+use ai_infra::text::fullwidth_punctuation;
 use contracts::StrainModifiers;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -14,7 +16,12 @@ use serde::{Deserialize, Serialize};
 use crate::ports::AiError;
 
 /// LLM 草稿的语义自检：结构合法之外，内容也得是一份能用的产出。
-pub trait Draft {
+pub trait Draft: Sized {
+    /// 自检之前的整理：只动写法，不动内容。默认什么也不做。
+    fn normalize(self) -> Self {
+        self
+    }
+
     /// 有问题时返回给人看的原因。
     fn check(&self) -> Result<(), String>;
 }
@@ -160,6 +167,14 @@ pub struct PatchDraft {
 }
 
 impl PatchDraft {
+    /// 三段中文的半角标点换成全角。
+    fn normalized(mut self) -> Self {
+        self.trait_name_zh = fullwidth_punctuation(self.trait_name_zh);
+        self.mechanism_zh = fullwidth_punctuation(self.mechanism_zh);
+        self.hidden_side_effect_zh = fullwidth_punctuation(self.hidden_side_effect_zh);
+        self
+    }
+
     /// 文本必填、修正不能全为 0。目标菌株 ID 只在突变补丁里必填，见 [`MutationDraft`]。
     fn check_content(&self) -> Result<(), String> {
         require_zh_name("trait_name_zh", &self.trait_name_zh)?;
@@ -174,6 +189,10 @@ impl PatchDraft {
 }
 
 impl Draft for PatchDraft {
+    fn normalize(self) -> Self {
+        self.normalized()
+    }
+
     fn check(&self) -> Result<(), String> {
         self.check_content()
     }
@@ -190,6 +209,17 @@ pub struct MutationDraft {
 }
 
 impl Draft for MutationDraft {
+    fn normalize(mut self) -> Self {
+        self.name_zh = fullwidth_punctuation(self.name_zh);
+        self.description_zh = fullwidth_punctuation(self.description_zh);
+        self.patches = self
+            .patches
+            .into_iter()
+            .map(PatchDraft::normalized)
+            .collect();
+        self
+    }
+
     fn check(&self) -> Result<(), String> {
         require_zh_name("name_zh", &self.name_zh)?;
         require_zh_prose("description_zh", &self.description_zh)?;
@@ -208,6 +238,7 @@ impl Draft for MutationDraft {
 pub fn parse<T: DeserializeOwned + Draft>(json: &str) -> Result<T, AiError> {
     let draft: T =
         serde_json::from_str(json).map_err(|error| AiError::InvalidResponse(error.to_string()))?;
+    let draft = draft.normalize();
     draft.check().map_err(AiError::InvalidResponse)?;
     Ok(draft)
 }

@@ -641,9 +641,11 @@ fn mutation_event(mutation: &MutationEvent) -> WorldEvent {
             "Emergent mutation ({direction_en}, collapse risk {}/10): {}",
             mutation.collapse_risk, mutation.fact_en
         ),
+        // 崩溃风险也写出来：英文事实里带着这个分，地球一侧的文案会引用它（“风险是 8/10”），
+        // 左屏得让人查得到。
         display_zh: format!(
-            "生态突变「{}」：{}",
-            mutation.name_zh, mutation.description_zh
+            "生态突变「{}」（生态崩溃风险 {}/10）：{}",
+            mutation.name_zh, mutation.collapse_risk, mutation.description_zh
         ),
         memory_weight: rules::MUTATION_WEIGHT,
     }

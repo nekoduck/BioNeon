@@ -8,6 +8,7 @@
 //! 检查之前先整理（[`Draft::normalize`]）：真实 LLM 偶尔在文字里夹带看不见的字符、JSON 的收尾符号，
 //! 或者在一段台词的末尾收不住、拖出一长串结束语。这些在这里去掉，台词的内容不改。
 
+use ai_infra::text::fullwidth_punctuation;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
@@ -242,9 +243,9 @@ pub fn rein_in_scientist(text: String, open_conflict: bool) -> String {
     }
 }
 
-/// 散文字段的通用整理：去掉看不见的字符，再去掉文末夹带的 JSON 收尾符号。
+/// 散文字段的通用整理：去掉看不见的字符和文末夹带的 JSON 收尾符号，半角标点换成全角。
 fn tidy_prose(text: String) -> String {
-    strip_json_tail(strip_invisible(text))
+    fullwidth_punctuation(strip_json_tail(strip_invisible(text)))
 }
 
 /// 去掉散文末尾夹带的 JSON 收尾符号。
