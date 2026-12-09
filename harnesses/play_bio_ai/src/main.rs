@@ -18,9 +18,9 @@ use bio_ai::prompts::{self, keys};
 use bio_ai::scripted::ideas::{IDEAS, IdeaGroup};
 use bio_ai::trace::{AiCall, TraceLog};
 use contracts::{
-    IBioAIEngine, MutationDirection, MutationEvent, PlanetDelta, PlanetSnapshot,
+    IBioAIEngine, MutationDirection, MutationEvent, PlanetDelta, PlanetSnapshot, SourceModule,
     StrainBiomassDelta, StrainCategory, StrainModifiers, StrainSpec, StrainSynthesisResult,
-    SynthesisOutcome,
+    SynthesisOutcome, WorldEvent,
 };
 
 /// `d` 一次最多抽取几次。
@@ -346,8 +346,55 @@ impl Disaster {
         (self.stock * (1.0 - self.die / 100.0)).max(0.0)
     }
 
-    /// 换算成接口的三个入参：快照、变化量、在轨菌株。
-    fn inputs(&self, bases: &[StrainSpec]) -> (PlanetSnapshot, PlanetDelta, Vec<StrainSpec>) {
+    /// 阶段一在这一年会写下的死因事件。快照是手搭的，没有真的跑仿真，这里照阶段一的规则补上：
+    /// 年初气温超出耐温区间就是冻死 / 热死（措辞与 `eco_sim` 的事件一致）；别的死因快照里看不出来，
+    /// 不写。菌量降不到 5% 的不报，和阶段一一样。
+    fn death_events(&self, strains: &[StrainSpec]) -> Vec<WorldEvent> {
+        let after = self.stock_after();
+        if self.stock - after < self.stock * 0.05 {
+            return Vec::new();
+        }
+        let start_temp = self.temp - self.dtemp;
+        strains
+            .iter()
+            .filter_map(|strain| {
+                let cause = if start_temp < strain.temp_min {
+                    format!(
+                        "cold (mean temperature {start_temp:.1} C is below its minimum {:.1} C)",
+                        strain.temp_min
+                    )
+                } else if start_temp > strain.temp_max {
+                    format!(
+                        "heat (mean temperature {start_temp:.1} C is above its maximum {:.1} C)",
+                        strain.temp_max
+                    )
+                } else {
+                    return None;
+                };
+                Some(WorldEvent {
+                    turn: self.turn,
+                    source_module: SourceModule::EcoSim,
+                    fact_en: format!(
+                        "Strain '{}' ({}) declined from {:.1} to {after:.1}: {cause}.",
+                        strain.name, strain.id, self.stock
+                    ),
+                    display_zh: format!("{} 菌量 {:.1} → {after:.1}", strain.name, self.stock),
+                    memory_weight: 0.6,
+                })
+            })
+            .collect()
+    }
+
+    /// 换算成接口的入参：快照、变化量、在轨菌株、这一年的事件。
+    fn inputs(
+        &self,
+        bases: &[StrainSpec],
+    ) -> (
+        PlanetSnapshot,
+        PlanetDelta,
+        Vec<StrainSpec>,
+        Vec<WorldEvent>,
+    ) {
         let after = self.stock_after();
         let planet = PlanetSnapshot {
             turn: self.turn + 1,
@@ -384,7 +431,8 @@ impl Disaster {
                 })
                 .collect(),
         };
-        (planet, delta, strains)
+        let events = self.death_events(&strains);
+        (planet, delta, strains, events)
     }
 
     /// 一行环境参数。
@@ -563,14 +611,14 @@ impl Bench {
     }
 
     fn mutate(&self, disaster: &Disaster, bases: &[StrainSpec]) -> MutationRun {
-        let (planet, delta, strains) = disaster.inputs(bases);
-        let facts = PressureFacts::compute(&planet, &delta, &strains);
+        let (planet, delta, strains, events) = disaster.inputs(bases);
+        let facts = PressureFacts::compute(&planet, &delta, &strains, &events);
         let crisis = facts.living().next().map(|_| facts.crisis());
         let mark = self.trace.len();
         let started = Instant::now();
         let event = self
             .engine
-            .evaluate_and_spawn_mutation(&planet, &delta, &strains);
+            .evaluate_and_spawn_mutation(&planet, &delta, &strains, &events);
         MutationRun {
             crisis,
             event,
@@ -976,6 +1024,7 @@ fn print_call_details(calls: &[AiCall]) {
                 request,
                 outcome,
                 elapsed,
+                usage,
             } => {
                 println!(
                     "    AI 调用 {} · Jev Fan-Out，{} 问（{}）",
@@ -983,6 +1032,7 @@ fn print_call_details(calls: &[AiCall]) {
                     request.questions.len(),
                     millis(*elapsed)
                 );
+                print_usage(usage.as_ref());
                 for (key, value) in request.state.entries() {
                     println!("      state.{key}: {value}");
                 }
@@ -1012,6 +1062,7 @@ fn print_call_details(calls: &[AiCall]) {
                 request,
                 outcome,
                 elapsed,
+                usage,
             } => {
                 println!(
                     "    AI 调用 {} · LLM[{source}] {}（{}）",
@@ -1019,6 +1070,7 @@ fn print_call_details(calls: &[AiCall]) {
                     request.task.name(),
                     millis(*elapsed)
                 );
+                print_usage(usage.as_ref());
                 println!("      指令 {}", request.instruction);
                 for (key, value) in request.state.entries() {
                     println!("      state.{key}: {value}");
@@ -1029,6 +1081,19 @@ fn print_call_details(calls: &[AiCall]) {
                 }
             }
         }
+    }
+}
+
+/// 真实调用的用量（剧本调用没有，什么也不打）。
+fn print_usage(usage: Option<&bio_ai::ports::Usage>) {
+    if let Some(usage) = usage {
+        let cost = usage
+            .cost_usd
+            .map_or_else(|| "价格未知".to_owned(), |cost| format!("${cost:.5}"));
+        println!(
+            "      用量 {}：输入 {}（缓存读 {}）/ 输出 {} token，{cost}",
+            usage.model, usage.input_tokens, usage.cached_input_tokens, usage.output_tokens
+        );
     }
 }
 

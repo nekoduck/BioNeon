@@ -1,29 +1,21 @@
 //! 剧本 LLM：按任务从剧本库取出写好的内容，照真实 LLM 的输出格式写成 JSON 文本。
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-
 use super::ideas;
 use super::mutations::{PressureReading, Scene};
 use crate::drafts::{self, IdeaSummaryDraft, PatchDraft};
 use crate::ports::{AiError, AiState, LlmGenerator, LlmRequest, LlmTask};
 use crate::prompts::keys;
 
-/// 照剧本作答的 LLM。
-#[derive(Debug, Default)]
-pub struct ScriptedLlm {
-    /// 已经发明过几次突变体：同一场景有多个变体时按它轮换。
-    mutation_draws: AtomicUsize,
-}
+/// 照剧本作答的 LLM。不记任何状态：同样的 state 永远得到同一份输出。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ScriptedLlm;
 
-impl LlmGenerator for ScriptedLlm {
+impl LlmGenerator<LlmTask> for ScriptedLlm {
     fn generate(&self, request: &LlmRequest) -> Result<String, AiError> {
         match request.task {
             LlmTask::SummarizeIdea => summarize(&request.state),
             LlmTask::DesignPatch => design_patch(&request.state),
-            LlmTask::InventMutation => {
-                let draw = self.mutation_draws.fetch_add(1, Ordering::Relaxed);
-                invent_mutation(&request.state, draw)
-            }
+            LlmTask::InventMutation => invent_mutation(&request.state),
         }
     }
 }
@@ -58,10 +50,10 @@ fn design_patch(state: &AiState) -> Result<String, AiError> {
     })
 }
 
-fn invent_mutation(state: &AiState, draw: usize) -> Result<String, AiError> {
+fn invent_mutation(state: &AiState) -> Result<String, AiError> {
     let reading = PressureReading::from_state(state)?;
     let draft = Scene::classify(&reading)
-        .mutation_draft(&reading, draw)
+        .mutation_draft(&reading)
         .ok_or_else(|| AiError::Unavailable("硬编码剧本库没有为这组环境准备突变体".to_owned()))?;
     drafts::to_json(&draft)
 }

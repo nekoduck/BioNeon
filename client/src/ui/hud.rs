@@ -9,6 +9,7 @@ use bevy_egui::egui::{
     Response, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, WidgetText, pos2,
     vec2,
 };
+use campaign::{Colony, PatchSource, YearReport, shown_habitability};
 use contracts::{HABITABILITY_WIN_THRESHOLD, PayloadTier, PlanetSnapshot};
 use eco_sim::atmosphere::{
     ICEBALL_TEMP_C, O2_PRODUCTION_CEILING, OZONE_K_O2, RADIATION_UNSHIELDED,
@@ -18,7 +19,6 @@ use eco_sim::engine::SOIL_MAX;
 use eco_sim::planet::{
     O2_BAND_PCT, RADIATION_MAX, SOIL_MIN, TEMP_BAND_C, TOXIN_MAX, habitability_checklist,
 };
-use campaign::{Colony, PatchSource, YearReport, shown_habitability};
 
 use super::{Frame, try_advance};
 use crate::session::{Marker, MarkerKind, Modal, RocketFx, Session, Settings, Tone, Turnover};

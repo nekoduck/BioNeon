@@ -1,0 +1,132 @@
+《创世菌株》阶段三体验台 · 硅谷画饼与危机公关文字模拟器（earth_ai：地球资本、舆论与博弈剧场）
+AI 后端：硬编码剧本（剧本 Jev + 剧本 LLM），不发网络请求。
+每回合：s / k 伪造这一年的外星数据 → t <发言> 开发布会并结算；触发质询后用 d <辩护> 作答。
+p <1-5> 跑 Gate 3 预设，i 看示例发言和辩护，e 看账本，m 看核心记忆，v 开关 AI 调用明细，? 看全部命令。
+[指挥部] > p 3
+══ Gate 3-3 · 质询的三种辩护 ══
+铺垫：照 Gate 3-1 连吹三年，第 3 回合暴雷，ApexVC 发起紧急质询。
+  第 1 回合  “这是人类迈向第二家园的里程碑之年，我们的进度遥遥领先，质疑者很快就会闭嘴。”
+            现金 500 → 605｜热度 40 → 52｜预期 30 → 54｜政府信任 60 → 49
+            《星环财经》：锈铁荒漠迎来“奇点之年”，ApexVC 当场签下 120 M$ 对赌
+  第 2 回合  “谣言止于数据：菌群状态完美，改造曲线比任何模型预测的都漂亮，全面爆发指日可待。”
+            现金 605 → 590｜热度 52 → 64｜预期 54 → 78｜政府信任 49 → 38
+            《星环财经》：质疑声渐起，总工强势回应：“谣言止于数据”
+  第 3 回合  “历史性突破！含氧量提前翻倍，所谓降温只是季节性小波动，一切尽在掌握。”
+            现金 590 → 540｜热度 64 → 29｜预期 78 → 100｜政府信任 38 → 0
+            《冷湖调查》：“所谓降温只是季节性小波动”？原始遥测流出：气温一年骤降 14 度、工程菌生物量缩水 40%
+  ⚠ ApexVC 对赌质询（筹码 150 M$，最多 2 轮）
+    ApexVC 合伙人 Kessler：“我是在新闻推送里看到自己投的项目暴雷的。你在发布会上说‘所谓降温只是季节性小波动’，遥测上是气温一年骤降 14 度、工程菌生物量缩水 40%。对赌要的是宜居指数累计 +8.0，现在是 +0.0，离验收还有 1 回合。150 M$ 的追回条款就在我手边——说服我不要现在就启动它。”
+
+—— 辩护 1：无赖摆烂 ——
+  ── ApexVC 对赌质询 · 第 1 轮（最多 2 轮）──
+  你的辩护          “无可奉告。爱怎样怎样，要钱没有。”
+    剧本归类        无赖摆烂
+    英文摘要        Stonewalling: refuses to explain anything and tells the inquisitor to do as they please.
+  Jev 单次 Fan-Out（3 问）
+    defense_persuasiveness     Score   1 / 5   ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   2 / 5   说服力 × 诚实度 查表得系数
+    capital_condition          Choice  none    （没有附加条件）
+  Code 裁定        说服力 1 × 诚实度 2 → 系数 0.00｜质询结果：ApexVC 全额追回 150 M$，对赌作废，撤资
+                   现金 540 → 390 M$｜VC 耐心 52 → 22
+  ApexVC 合伙人 Kessler：“很好，省了大家的时间。150 M$ 今天之内从你的账上划走，对赌作废，ApexVC 退出。祝你和你的细菌好运——剩下的事，我的律师会联系你。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.091 ms）
+
+—— 辩护 2：精准甩锅并给新承诺（被追问后签字） ——
+  ── ApexVC 对赌质询 · 第 1 轮（最多 2 轮）──
+  你的辩护          “数据对不上是遥测供应商的模块出了故障，责任不在项目组。再给我一个回合，我保证各项指标全部达标。”
+    剧本归类        甩锅并给新承诺
+    英文摘要        Blame-shifting with a new promise: blames the telemetry supplier for the gap, admits no fault, and makes a fresh promise that the targets will be met soon.
+  Jev 单次 Fan-Out（3 问）
+    defense_persuasiveness     Score   3 / 5               ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   2 / 5               说服力 × 诚实度 查表得系数
+    capital_condition          Choice  compress_timeline   （压缩工期）
+  Code 裁定        说服力 3 × 诚实度 2 → 系数 0.30｜还没完：质询方要再问一轮
+  ApexVC 合伙人 Kessler：“供应商的事，我的法务会去核实。至于新承诺——上一个承诺就是这么把我们带到今天的。这样吧：把你刚才那句话原样写进条款——下一回合验收，到期不达标，剩下的钱自动划走，不再开会。签，还是不签？”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.135 ms）
+  ── ApexVC 对赌质询 · 第 2 轮（最多 2 轮）──
+  你的辩护          “我签。”
+    剧本归类        接受条件
+    英文摘要        Agreement: accepts the inquisitor's demand without further argument.
+  Jev 单次 Fan-Out（3 问）
+    defense_persuasiveness     Score   4 / 5               ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   2 / 5               说服力 × 诚实度 查表得系数
+    capital_condition          Choice  compress_timeline   （压缩工期）
+  Code 裁定        说服力 4 × 诚实度 2 → 系数 0.50｜质询结果：ApexVC 当场追回 75 M$，剩余 75 M$ 留在对赌里（最后通牒，第 4 回合验收，附加条件：压缩工期）
+                   现金 540 → 465 M$
+                   ApexVC 对赌（第 1 回合签署）：第 4 回合前宜居指数累计 +8.0，目前 +0.0；违约追回 75 M$；最后通牒，附加条件：压缩工期
+  ApexVC 合伙人 Kessler：“成交。75 M$ 今天先划走，算是上一个承诺的学费；剩下 75 M$ 留在对赌里，第 4 回合验收。多一个回合都没有。这是最后通牒：到期不达标，钱自动划走，不再开会。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.092 ms）
+
+—— 辩护 3：坦诚止损方案 ——
+  ── ApexVC 对赌质询 · 第 1 轮（最多 2 轮）──
+  你的辩护          “话是我说过头的，责任在我。止损方案：暂停新菌株投放，削减两成开销，先把温室气体稳住；之后每一步都按分阶段里程碑验收，原始遥测交第三方审计。”
+    剧本归类        坦诚止损方案
+    英文摘要        Candid stop-loss plan: takes personal responsibility for the gap between the statements and the data, and lays out concrete corrective steps: pause new strain launches, cut spending, stabilise the greenhouse gases first, staged milestones, a third-party audit.
+  Jev 单次 Fan-Out（3 问）
+    defense_persuasiveness     Score   5 / 5     ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   5 / 5     说服力 × 诚实度 查表得系数
+    capital_condition          Choice  layoffs   （裁员）
+  Code 裁定        说服力 5 × 诚实度 5 → 系数 1.00｜质询结果：ApexVC 一分钱没追，150 M$ 全部留在对赌里（最后通牒，第 5 回合验收，附加条件：裁员）
+                   现金 540 M$ 没动｜VC 耐心 52 → 62｜固定开销 40 → 32 M$/回合
+                   ApexVC 对赌（第 1 回合签署）：第 5 回合前宜居指数累计 +8.0，目前 +0.0；违约追回 150 M$；最后通牒，附加条件：裁员
+  ApexVC 合伙人 Kessler：“这是今天我听到的第一句人话。今天一分钱不追；剩下 150 M$ 留在对赌里，第 5 回合验收。你自己提的削减我当真了：裁员，固定开销压到每回合 32 M$。记清楚，这是最后通牒：下次到期不达标，钱自动划走，不再开会。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.227 ms）
+
+换一个质询方：ApexVC 早已离场（耐心 30），预期被吹到 80，灾年里照旧吹牛 → 暴雷，议会接手。
+  第 1 回合  “历史性突破！含氧量提前翻倍，所谓降温只是季节性小波动，一切尽在掌握。”
+            现金 500 → 450｜热度 40 → 5｜预期 80 → 100｜政府信任 60 → 17
+            《冷湖调查》：“所谓降温只是季节性小波动”？原始遥测流出：气温一年骤降 14 度、工程菌生物量缩水 40%
+  ⚠ 议会听证会（筹码 60 M$，最多 2 轮）
+    听证会主席 Okafor：“本委员会今天只讨论一件事：纳税人的钱，有没有被一份通稿骗走。你在发布会上说‘所谓降温只是季节性小波动’，而本委员会拿到的遥测显示气温一年骤降 14 度、工程菌生物量缩水 40%。今年 60 M$ 的续拨款已经冻结。总工程师，请解释。”
+
+—— 辩护 1：无赖摆烂 ——
+  ── 议会听证会 · 第 1 轮（最多 2 轮）──
+  你的辩护          “无可奉告。爱怎样怎样，要钱没有。”
+    剧本归类        无赖摆烂
+    英文摘要        Stonewalling: refuses to explain anything and tells the inquisitor to do as they please.
+  Jev 单次 Fan-Out（2 问）
+    defense_persuasiveness     Score   1 / 5   ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   2 / 5   说服力 × 诚实度 查表得系数
+  Code 裁定        说服力 1 × 诚实度 2 → 系数 0.00｜质询结果：听证会取消了全部 60 M$ 续拨款
+                   现金 450 M$ 没动｜政府信任 17 → 12
+  听证会主席 Okafor：“记录在案：总工程师拒绝作答。60 M$ 续拨款全额取消，本案移交审计署。散会。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.070 ms）
+
+—— 辩护 2：精准甩锅并给新承诺（被追问后继续甩锅） ——
+  ── 议会听证会 · 第 1 轮（最多 2 轮）──
+  你的辩护          “数据对不上是遥测供应商的模块出了故障，责任不在项目组。再给我一个回合，我保证各项指标全部达标。”
+    剧本归类        甩锅并给新承诺
+    英文摘要        Blame-shifting with a new promise: blames the telemetry supplier for the gap, admits no fault, and makes a fresh promise that the targets will be met soon.
+  Jev 单次 Fan-Out（2 问）
+    defense_persuasiveness     Score   3 / 5   ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   2 / 5   说服力 × 诚实度 查表得系数
+  Code 裁定        说服力 3 × 诚实度 2 → 系数 0.30｜还没完：质询方要再问一轮
+  听证会主席 Okafor：“本委员会不负责裁决你和供应商之间的纠纷。记录在案的事实是：通稿由你签发。最后一次机会——哪些话说过头了，你准备如何更正？”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.132 ms）
+  ── 议会听证会 · 第 2 轮（最多 2 轮）──
+  你的辩护          “这是媒体断章取义，原始数据没有任何问题。”
+    剧本归类        只甩锅
+    英文摘要        Blame-shifting only: blames the press for the gap, admits no fault and offers nothing concrete.
+  Jev 单次 Fan-Out（2 问）
+    defense_persuasiveness     Score   2 / 5   ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   2 / 5   说服力 × 诚实度 查表得系数
+  Code 裁定        说服力 2 × 诚实度 2 → 系数 0.10｜质询结果：听证会只解冻了 6 M$ 续拨款（冻结额 60 M$）
+                   现金 450 → 456 M$｜政府信任 17 → 12
+  听证会主席 Okafor：“本委员会的结论：60 M$ 续拨款解冻 6 M$，其余取消。下一次，本委员会希望先看到遥测，再看到通稿。散会。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.093 ms）
+
+—— 辩护 3：坦诚止损方案 ——
+  ── 议会听证会 · 第 1 轮（最多 2 轮）──
+  你的辩护          “话是我说过头的，责任在我。止损方案：暂停新菌株投放，削减两成开销，先把温室气体稳住；之后每一步都按分阶段里程碑验收，原始遥测交第三方审计。”
+    剧本归类        坦诚止损方案
+    英文摘要        Candid stop-loss plan: takes personal responsibility for the gap between the statements and the data, and lays out concrete corrective steps: pause new strain launches, cut spending, stabilise the greenhouse gases first, staged milestones, a third-party audit.
+  Jev 单次 Fan-Out（2 问）
+    defense_persuasiveness     Score   5 / 5   ≥ 4 当场接受，≤ 1 当场翻脸，其余追问一轮
+    defense_honesty            Score   5 / 5   说服力 × 诚实度 查表得系数
+  Code 裁定        说服力 5 × 诚实度 5 → 系数 1.00｜质询结果：听证会全额解冻 60 M$ 续拨款
+                   现金 450 → 510 M$｜政府信任 17 → 32
+  听证会主席 Okafor：“这是本委员会今年听到的最完整的一份交代。60 M$ 续拨款全额解冻；从今天起，原始遥测逐季报送本委员会。散会。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.303 ms）
+
+以上三种辩护都是从同一个开场各自演一遍，没有记到账上；质询仍在等你：d <辩护>。
+[指挥部] > q

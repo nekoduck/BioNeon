@@ -6,9 +6,9 @@
 use bevy_egui::egui::{
     self, Align, Color32, CornerRadius, Id, Layout, Rect, RichText, Sense, Ui, pos2, vec2,
 };
+use campaign::{Ending, PatchSource, Phase, YearReport, shown_habitability};
 use contracts::{HABITABILITY_WIN_THRESHOLD, MutationEvent, PlanetSnapshot, StrainPatch};
 use eco_sim::ecology::BIOMASS_CAP;
-use campaign::{Ending, PatchSource, Phase, YearReport, shown_habitability};
 
 use super::Frame;
 use super::hud::habitability_color;

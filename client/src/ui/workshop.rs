@@ -11,10 +11,10 @@ use bevy_egui::egui::{
     Pos2, Rect, RichText, ScrollArea, Sense, Shape, Stroke, StrokeKind, TextEdit, Ui, UiBuilder,
     Vec2, pos2, vec2,
 };
+use campaign::{DesignOrigin, SynthesisRecord, SynthesisTarget, SynthesisUse};
 use contracts::{GeneJevVerdict, StrainCategory, StrainSpec, SynthesisOutcome};
 use eco_sim::ecology::ATP_BUDGET;
 use eco_sim::genes::{self, GeneNode};
-use campaign::{DesignOrigin, SynthesisRecord, SynthesisTarget, SynthesisUse};
 
 use super::Frame;
 use crate::session::{Modal, Session, Tone, WorkshopTab};

@@ -123,6 +123,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "ai_infra"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde_json",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2042,8 +2050,8 @@ dependencies = [
 name = "bio_ai"
 version = "0.1.0"
 dependencies = [
+ "ai_infra",
  "contracts",
- "reqwest",
  "serde",
  "serde_json",
 ]
@@ -2672,6 +2680,16 @@ name = "dpi"
 version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
+
+[[package]]
+name = "earth_ai"
+version = "0.1.0"
+dependencies = [
+ "ai_infra",
+ "contracts",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "eco_sim"
@@ -4716,6 +4734,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "orchestrator"
+version = "0.1.0"
+dependencies = [
+ "bio_ai",
+ "contracts",
+ "earth_ai",
+ "eco_sim",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "ordered-float"
 version = "5.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4895,11 +4925,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "play_earth_ai"
+version = "0.1.0"
+dependencies = [
+ "ai_infra",
+ "contracts",
+ "earth_ai",
+]
+
+[[package]]
 name = "play_eco_sim"
 version = "0.1.0"
 dependencies = [
  "contracts",
  "eco_sim",
+]
+
+[[package]]
+name = "play_mvp"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "orchestrator",
 ]
 
 [[package]]

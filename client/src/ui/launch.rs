@@ -7,11 +7,15 @@ use bevy_egui::egui::{
     self, Align, Align2, Color32, CornerRadius, CursorIcon, Id, Layout, RichText, ScrollArea,
     Sense, Stroke, StrokeKind, TextStyle, Ui, vec2,
 };
+use campaign::{Campaign, Design, apply_modifiers};
 use contracts::{PayloadTier, StrainCategory, StrainSpec};
-use eco_sim::ecology::{ATP_BUDGET, BIOMASS_CAP, Fitness, VIRUS_HOST_YIELD, starvation_survival};
+use eco_sim::atmosphere::O2_BACKGROUND_PCT;
+use eco_sim::ecology::{
+    ATP_BUDGET, BIOMASS_CAP, Fitness, METHANOGEN_O2_TOLERANCE_PCT, VIRUS_HOST_YIELD, is_anaerobe,
+    starvation_survival,
+};
 use eco_sim::genes;
 use eco_sim::launch::{ARK_BIOMASS, PROBE_BIOMASS, PROBE_CRASH_CHANCE};
-use campaign::{Campaign, Design, apply_modifiers};
 
 use super::Frame;
 use crate::session::{Modal, Session, WorkshopTab};
@@ -506,11 +510,12 @@ fn tier_card(
     response
 }
 
-/// 用内核公式估算着陆后的处境：温度、辐射、ATP。
+/// 用内核公式估算着陆后的处境：温度、辐射、氧气（只有产甲烷的严格厌氧菌怕它）、ATP。
 fn forecast(ui: &mut Ui, spec: &StrainSpec, planet: &contracts::PlanetSnapshot) {
     let fitness = Fitness::of(spec, planet);
     let survival = starvation_survival(spec.atp_cost);
-    let rows: [(&str, String, f64); 4] = [
+    let anaerobe = is_anaerobe(spec);
+    let mut rows: Vec<(&str, String, f64)> = vec![
         (
             "温度",
             format!(
@@ -526,6 +531,15 @@ fn forecast(ui: &mut Ui, spec: &StrainSpec, planet: &contracts::PlanetSnapshot) 
                 spec.radiation_resist, planet.radiation_idx
             ),
             fitness.rad_fit,
+        ),
+        (
+            "氧气",
+            format!(
+                "产甲烷的菌是严格厌氧菌：氧气 {:.1}%，比本底 {O2_BACKGROUND_PCT}% 高出 \
+                 {METHANOGEN_O2_TOLERANCE_PCT:.0}% 就活不下去",
+                planet.o2_pct
+            ),
+            fitness.o2_fit,
         ),
         // 这一行的百分比是饥饿存活率，不是代谢活性里的能量项：超支时两者不同（存活率按世代连乘，
         // 掉得快得多），所以把超支比例也写出来，下面代谢活性的式子才对得上。
@@ -547,10 +561,17 @@ fn forecast(ui: &mut Ui, spec: &StrainSpec, planet: &contracts::PlanetSnapshot) 
         // 式子里不写明，就又和旁边的数对不上。
         (
             "代谢活性",
-            "温度 × 辐射 × (1 − ATP 超支比例，不低于零)：决定它改造大气的力度".to_owned(),
+            format!(
+                "温度 × 辐射{} × (1 − ATP 超支比例，不低于零)：决定它改造大气的力度",
+                if anaerobe { " × 氧气" } else { "" }
+            ),
             fitness.metabolic(),
         ),
     ];
+    // 不产甲烷的菌不怕氧气（内核里氧气适应度恒为 1），不占一行。
+    if !anaerobe {
+        rows.retain(|(label, ..)| *label != "氧气");
+    }
     egui::Grid::new("forecast")
         .num_columns(3)
         .spacing([10.0, 5.0])

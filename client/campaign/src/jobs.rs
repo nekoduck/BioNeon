@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use contracts::{
     IBioAIEngine, MutationEvent, PlanetDelta, PlanetSnapshot, StrainSpec, StrainSynthesisResult,
-    SynthesisOutcome,
+    SynthesisOutcome, WorldEvent,
 };
 
 /// 自定义性状要合成到哪里。
@@ -43,6 +43,8 @@ pub enum AiTask {
         planet: PlanetSnapshot,
         delta: PlanetDelta,
         strains: Vec<StrainSpec>,
+        /// 这一年结算写下的事件：bio_ai 从里面读菌株的死因。
+        events: Vec<WorldEvent>,
     },
     /// 基因工坊的自由魔改：`synthesize_custom_strain`。
     Synthesis {
@@ -95,9 +97,10 @@ impl AiTask {
                 planet,
                 delta,
                 strains,
+                events,
             } => AiResult::Evolution {
                 turn,
-                mutation: bio.evaluate_and_spawn_mutation(&planet, &delta, &strains),
+                mutation: bio.evaluate_and_spawn_mutation(&planet, &delta, &strains, &events),
             },
             Self::Synthesis {
                 ticket,

@@ -32,10 +32,10 @@ const PUSH_WEIGHT: f64 = 0.4;
 const STRAIN_FACTS: [(&str, &str); 8] = [
     PROBE_CRASH_FACT,
     ("A probe resupplied strain ", ": biomass "),
-    ("A ark resupplied strain ", ": biomass "),
+    ("An ark resupplied strain ", ": biomass "),
     ("A probe delivered strain ", " with biomass "),
-    ("A ark delivered strain ", " with biomass "),
-    ("Strain ", " was patched: "),
+    ("An ark delivered strain ", " with biomass "),
+    ("Strain ", " acquired a new trait: "),
     ("Strain ", " went extinct: "),
     ("Strain ", " declined from "),
 ];
@@ -674,7 +674,7 @@ impl Campaign {
             before,
             after: after.clone(),
             delta: delta.clone(),
-            events,
+            events: events.clone(),
             landings,
             new_colonies,
             extinctions,
@@ -699,6 +699,7 @@ impl Campaign {
                 .iter()
                 .map(|colony| colony.spec.clone())
                 .collect(),
+            events,
         }))
     }
 

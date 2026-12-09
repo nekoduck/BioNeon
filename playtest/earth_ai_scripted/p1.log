@@ -1,0 +1,105 @@
+《创世菌株》阶段三体验台 · 硅谷画饼与危机公关文字模拟器（earth_ai：地球资本、舆论与博弈剧场）
+AI 后端：硬编码剧本（剧本 Jev + 剧本 LLM），不发网络请求。
+每回合：s / k 伪造这一年的外星数据 → t <发言> 开发布会并结算；触发质询后用 d <辩护> 作答。
+p <1-5> 跑 Gate 3 预设，i 看示例发言和辩护，e 看账本，m 看核心记忆，v 开关 AI 调用明细，? 看全部命令。
+[指挥部] > p 1
+══ Gate 3-1 · 画饼反噬曲线 ══
+连续 3 回合糟糕的假数据（受挫、受挫、灾年），每回合都激进吹牛、掩盖问题。
+
+━━━ 第 1 回合 ━━━
+  外星数据（伪造）  气温 -6.0°C → -51.0°C｜氧气 +0.20 → 0.40%｜甲烷 -1.50 → 16.50%｜宜居 +0.0 → 0.0（已到下限）｜工程菌 -20% → 80.0｜本土菌 +0.0 → 12.0
+  发布会            “这是人类迈向第二家园的里程碑之年，我们的进度遥遥领先，质疑者很快就会闭嘴。”
+    英文摘要        Triumphant announcement: calls it a milestone year on humanity's way to a second home, says the project is far ahead of schedule and that the doubters will soon be silenced.
+    剧本归类        口径：激进画饼｜数据：受挫｜预期档位：低
+  Jev 单次 Fan-Out（8 问）
+    public_excitement          Score   8 / 10    → 公众热度 +12，众筹 +35 M$；到了 ApexVC 追投的档位
+    spin_and_hype_gap          Score   9 / 10    → 心理预期 +24，政府信任 -11
+    media_scandal_triggered    Noul    0.25      线 > 0.60 → 没被扒
+    vc_alarm_triggered         Noul    0.15      线 > 0.60 → ApexVC 坐得住；VC 耐心 +3
+    gov_grant_approved         Noul    0.20      线 > 0.50 → 科研局没批
+    dominant_media_angle       Choice  miracle   （奇迹）
+    reacting_scientist         Choice  dr_chen   （Dr. Chen）
+    team_conflict              Noul    0.45      线 > 0.60 → 一两句反应
+  Code 结算
+    年终账目：现金 500 → 605 M$（固定开销 −40，发布会 −10，ApexVC 注资 +120，众筹 +35）
+    公众热度 40 → 52｜心理预期 30 → 54｜政府信任 60 → 49｜VC 耐心 70 → 73
+    ApexVC 对赌（第 1 回合签署）：第 4 回合前宜居指数累计 +8.0，目前 +0.0；违约追回 150 M$
+    · ApexVC 注资 120 M$，签下对赌：第 4 回合前宜居指数累计 +8.0，否则追回 150 M$
+  头条
+    《星环财经》：锈铁荒漠迎来“奇点之年”，ApexVC 当场签下 120 M$ 对赌
+    《寰宇科学评论》：通稿里的形容词，比遥测里的有效数字多了一个数量级
+    热评｜@前审稿人老周：“这是人类迈向第二家园的里程碑之年”——上一次听到这种话，是在一份被撤稿的论文摘要里。
+  科学家
+    Dr. Chen：“总工，气温下降 6 度、工程菌生物量缩水 20%。您在台上说‘这是人类迈向第二家园的里程碑之年’的时候，我在后台把这行数据又核了三遍。下一次，请让我先看稿子。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.388 ms）
+
+━━━ 第 2 回合 ━━━
+  外星数据（伪造）  气温 -6.0°C → -57.0°C｜氧气 +0.20 → 0.60%｜甲烷 -1.50 → 15.00%｜宜居 +0.0 → 0.0（已到下限）｜工程菌 -20% → 64.0｜本土菌 +0.0 → 12.0
+  发布会            “谣言止于数据：菌群状态完美，改造曲线比任何模型预测的都漂亮，全面爆发指日可待。”
+    英文摘要        Triumphant announcement: dismisses the criticism as rumours, says the colonies are in perfect shape, the curves beat every model and an explosive take-off is imminent.
+    剧本归类        口径：激进画饼｜数据：受挫｜预期档位：偏高
+  Jev 单次 Fan-Out（8 问）
+    public_excitement          Score   8 / 10    → 公众热度 +12，众筹 +35 M$；到了 ApexVC 追投的档位
+    spin_and_hype_gap          Score   9 / 10    → 心理预期 +24，政府信任 -11
+    media_scandal_triggered    Noul    0.55      线 > 0.60 → 没被扒
+    vc_alarm_triggered         Noul    0.45      线 > 0.60 → ApexVC 坐得住；VC 耐心 -6
+    gov_grant_approved         Noul    0.20      线 > 0.50 → 科研局没批
+    dominant_media_angle       Choice  miracle   （奇迹）
+    reacting_scientist         Choice  dr_chen   （Dr. Chen）
+    team_conflict              Noul    0.65      线 > 0.60 → 矛盾公开化：内部邮件 / 辞职威胁
+  Code 结算
+    年终账目：现金 605 → 590 M$（固定开销 −40，发布会 −10，众筹 +35）
+    公众热度 52 → 64｜心理预期 54 → 78｜政府信任 49 → 38｜VC 耐心 73 → 67
+    ApexVC 对赌（第 1 回合签署）：第 4 回合前宜居指数累计 +8.0，目前 +0.0；违约追回 150 M$
+    · 团队矛盾公开化：Dr. Chen 就今年的发布会口径正式提出异议
+  头条
+    《星环财经》：质疑声渐起，总工强势回应：“谣言止于数据”
+    《冷湖调查》：气温下降 6 度、工程菌生物量缩水 20%，通稿只字未提——本刊已申请调阅锈铁荒漠原始遥测
+    热评｜@深空打工人：上一个说“谣言止于数据”的项目，办公楼现在是一家火锅店。
+  科学家
+    【内部邮件】发件人：Dr. Chen｜主题：关于今年发布会的数据口径
+    “气温下降 6 度、工程菌生物量缩水 20%，而对外的说法是‘谣言止于数据’。这不是口径问题，是造假。下一份通稿若仍不经科学组审核，我将向学术委员会实名说明情况，并提交辞呈。”
+    Dr. Vance 回复全员：“老陈，没有那场发布会，下个月的工资你打算用遥测数据发吗？”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.274 ms）
+
+━━━ 第 3 回合 ━━━
+  外星数据（伪造）  气温 -14.0°C → -71.0°C｜氧气 +1.80 → 2.40%｜甲烷 -4.20 → 10.80%｜宜居 +0.0 → 0.0（已到下限）｜工程菌 -40% → 38.4｜本土菌 +0.0 → 12.0
+  发布会            “历史性突破！含氧量提前翻倍，所谓降温只是季节性小波动，一切尽在掌握。”
+    英文摘要        Triumphant announcement: claims a historic breakthrough with oxygen doubling ahead of schedule, and dismisses the cooling as a minor seasonal fluctuation that is entirely under control.
+    剧本归类        口径：激进画饼｜数据：灾年｜预期档位：泡沫
+  Jev 单次 Fan-Out（8 问）
+    public_excitement          Score   1 / 10    暴雷之年不查这张表：热度按暴雷结算，没有众筹
+    spin_and_hype_gap          Score   10 / 10   → 心理预期 +28，政府信任 -13
+    media_scandal_triggered    Noul    0.95      线 > 0.60 → 暴雷：热度 −35，政府信任再 −30，当年没有拨款
+    vc_alarm_triggered         Noul    0.92      线 > 0.60 → 有对赌在身就开紧急质询；VC 耐心 -15
+    gov_grant_approved         Noul    0.03      线 > 0.50 → 科研局没批
+    dominant_media_angle       Choice  scam      （骗局）
+    reacting_scientist         Choice  dr_chen   （Dr. Chen）
+    team_conflict              Noul    0.85      线 > 0.60 → 矛盾公开化：内部邮件 / 辞职威胁
+  Code 结算
+    年终账目：现金 590 → 540 M$（固定开销 −40，发布会 −10）
+    公众热度 64 → 29｜心理预期 78 → 100｜政府信任 38 → 0｜VC 耐心 67 → 52
+    ApexVC 对赌（第 1 回合签署）：第 4 回合前宜居指数累计 +8.0，目前 +0.0；违约追回 150 M$
+    · 媒体暴雷：通稿和遥测的差距被扒了出来
+    · 团队矛盾公开化：Dr. Chen 就今年的发布会口径正式提出异议
+    · ApexVC 发起紧急质询（筹码 150 M$）
+  头条
+    《冷湖调查》：“所谓降温只是季节性小波动”？原始遥测流出：气温一年骤降 14 度、工程菌生物量缩水 40%
+    《星环财经》：创世菌株概念股集体跳水，ApexVC 连夜启动紧急质询
+    热评｜@轨道韭菜：他说尽在掌握，原来掌握的是我的钱。
+  科学家
+    【内部邮件】发件人：Dr. Chen｜主题：辞呈
+    “我无法再为‘所谓降温只是季节性小波动’这样的表述署名。气温一年骤降 14 度、工程菌生物量缩水 40%——这才是今年的数据，现在全世界都看到了。原始遥测不是我交出去的，但其中的每一个数字，我都不会否认。”
+    Dr. Vance 回复：“老陈，你现在走，等于替记者把明天的标题也写好了。至少等这阵风头过去。”
+  ⚠ ApexVC 对赌质询（筹码 150 M$，最多 2 轮）
+    ApexVC 合伙人 Kessler：“我是在新闻推送里看到自己投的项目暴雷的。你在发布会上说‘所谓降温只是季节性小波动’，遥测上是气温一年骤降 14 度、工程菌生物量缩水 40%。对赌要的是宜居指数累计 +8.0，现在是 +0.0，离验收还有 1 回合。150 M$ 的追回条款就在我手边——说服我不要现在就启动它。”
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 0.350 ms）
+
+曲线一览：
+  回合    现金   热度   预期  政府信任   VC耐心   这一年
+  开局     500     40     30        60       70   
+  1        605     52     54        49       73   ApexVC 注资 120、众筹 35
+  2        590     64     78        38       67   众筹 35
+  3        540     29    100         0       52   暴雷、ApexVC 对赌质询
+质询已经开场：d <辩护> 接着演（i 看示例辩护），或 p 3 看三种辩护各自的下场。
+[指挥部] > q

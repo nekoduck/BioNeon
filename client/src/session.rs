@@ -10,6 +10,10 @@ use std::sync::Arc;
 
 use bevy::prelude::*;
 use bio_ai::BioAiEngine;
+use campaign::{
+    AiJob, AiResult, AiTask, Campaign, DesignOrigin, LandingOutcome, Phase, SynthesisTarget,
+    shown_habitability,
+};
 use contracts::{
     HABITABILITY_WIN_THRESHOLD, IBioAIEngine, MutationEvent, PayloadTier, PlanetSnapshot,
     StrainCategory, SynthesisOutcome,
@@ -20,10 +24,6 @@ use eco_sim::ecology::{self, ATP_BUDGET, Fitness, TEMP_TOLERANCE_SPAN_C};
 use eco_sim::genes;
 use eco_sim::launch::{ARK_BIOMASS, PROBE_BIOMASS, PROBE_CRASH_CHANCE};
 use eco_sim::planet::habitability_checklist;
-use campaign::{
-    AiJob, AiResult, AiTask, Campaign, DesignOrigin, LandingOutcome, Phase, SynthesisTarget,
-    shown_habitability,
-};
 
 use crate::text;
 use crate::visual::{clamp_latitude, hash_str, offset_direction, unit};

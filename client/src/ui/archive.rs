@@ -7,13 +7,13 @@ use bevy_egui::egui::{
     self, Align, Align2, Color32, CornerRadius, Id, Layout, Rect, RichText, ScrollArea, Sense,
     TextEdit, Ui, vec2,
 };
+use campaign::{LandingOutcome, SynthesisTarget, shown_habitability};
 use contracts::{HABITABILITY_WIN_THRESHOLD, SourceModule, StrainCategory};
 use eco_sim::atmosphere::{ICEBALL_TEMP_C, K2_CO2};
 use eco_sim::ecology::{BIOMASS_CAP, Fitness, VIRUS_HOST_YIELD};
 use eco_sim::planet::{
     O2_BAND_PCT, RADIATION_MAX, SOIL_MIN, TEMP_BAND_C, TOXIN_MAX, habitability_checklist,
 };
-use campaign::{LandingOutcome, SynthesisTarget, shown_habitability};
 
 use super::Frame;
 use super::hud::habitability_color;
