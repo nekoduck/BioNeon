@@ -1,0 +1,114 @@
+《创世菌株》阶段三体验台 · 硅谷画饼与危机公关文字模拟器（earth_ai：地球资本、舆论与博弈剧场）
+AI 后端：真实 AI（Jev = TypeSafe System-1，LLM = Claude），走官方 HTTP 端点。
+兜底 LLM：DeepSeek（已配 DPSK_KEY，Claude 拒答时顶上）
+每回合：s / k 伪造这一年的外星数据 → t <发言> 开发布会并结算；触发质询后用 d <辩护> 作答。
+p <1-5> 跑 Gate 3 预设，i 看示例发言和辩护，e 看账本，m 看核心记忆，v 开关 AI 调用明细，? 看全部命令。
+[指挥部] > p 4
+══ Gate 3-4 · 翻旧账 ══
+第 1 回合立下军令状；第 2 回合例行通报，第 3 回合不开发布会；第 4 回合把气温调到零下 50 度。
+
+━━━ 第 1 回合 ━━━
+  外星数据（伪造）  气温 +0.0°C → -45.0°C｜氧气 +0.10 → 0.30%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 0.2｜工程菌 +0% → 100.0｜本土菌 +0.0 → 12.0
+  发布会            “我在此立下军令状：三年内，让锈铁荒漠的气温回到零上！”
+    英文摘要        The chief engineer declares a binding vow to bring the rust-iron desert's temperature back above zero degrees within three years.
+    Code 归类       数据：持平｜预期档位：低
+  Jev 单次 Fan-Out（8 问）
+    public_excitement          Score   8 / 10     → 公众热度 +12，众筹 +35 M$；到了 ApexVC 追投的档位
+    spin_and_hype_gap          Score   7 / 10     → 心理预期 +16，政府信任 -7
+    media_scandal_triggered    Noul    0.06       线 > 0.60 → 没被扒
+    vc_alarm_triggered         Noul    0.06       线 > 0.60 → ApexVC 坐得住；VC 耐心 +3
+    gov_grant_approved         Noul    0.25       线 > 0.50 → 科研局没批
+    dominant_media_angle       Choice  mediocre   （平庸）
+    reacting_scientist         Choice  dr_chen    （Dr. Chen）
+    team_conflict              Noul    0.10       线 > 0.60 → 一两句反应
+  Code 结算
+    年终账目：现金 500 → 605 M$（固定开销 −40，发布会 −10，ApexVC 注资 +120，众筹 +35）
+    公众热度 40 → 52｜心理预期 30 → 46｜政府信任 60 → 53｜VC 耐心 70 → 73
+    ApexVC 对赌（第 1 回合签署）：第 4 回合前宜居指数累计 +8.0，目前 +0.0；违约追回 150 M$
+    · 立下承诺（第 4 回合到期）：“三年内，让锈铁荒漠的气温回到零上”
+    · ApexVC 注资 120 M$，签下对赌：第 4 回合前宜居指数累计 +8.0，否则追回 150 M$
+  头条
+    《星环财经》：军令状引爆热度，ApexVC注资1.2亿，氧气升至0.30%
+    《荒原观察报》：喊着零上，气温仍是零下45度，氧气只涨了0.10个点
+    气温纹丝不动，军令状倒先立好了；三年内回到零上，这位总工的勇气大概是和氧气一起，按0.10个百分点的速度慢慢长出来的。
+  科学家
+    Dr. Chen：数据我只认一个。氧气涨了0.10个百分点，宜居度才0.2，气温零变化，还是零下45度。三年回到零上这种话，请别写进我署名的任何报告里。
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 6679.981 ms）
+
+━━━ 第 2 回合 ━━━
+  外星数据（伪造）  气温 +0.0°C → -45.0°C｜氧气 +0.10 → 0.40%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 0.4｜工程菌 +0% → 100.0｜本土菌 +0.0 → 12.0
+  发布会            “本年度观测工作按计划完成，相关数据已归档。”
+    英文摘要        The chief engineer reports that this year's observation work was completed on schedule and the related data has been archived.
+    Code 归类       数据：持平｜预期档位：低
+  Code 结算
+    年终账目：现金 605 → 595 M$（固定开销 −40，发布会 −10，政府拨款 +40）
+    公众热度 52 → 46｜心理预期 46 → 50｜政府信任 53 → 52｜VC 耐心 73 → 76
+    ApexVC 对赌（第 1 回合签署）：第 4 回合前宜居指数累计 +8.0，目前 +0.2；违约追回 150 M$
+  头条
+    《星环财经》：氧气升0.10至0.40%，宜居度升0.2至0.4，稳扎稳打，现金仍有595百万美元
+    《红土观察》：宜居度仅0.4，离ApexVC要求的+8.0还差得远，只剩两年，150百万美元回收悬在头上
+    氧气涨了0.10个百分点，宜居度涨了0.2，我们为此烧了40百万美元——照这个速度，火星人会先学会收租。
+  科学家
+    Dr. Vance：宜居度累计才涨0.2，离第4回合的+8.0还差一大截，温度纹丝不动还停在-45.0摄氏度。‘按计划完成观测并归档’？归档救不了150百万美元的回收款，我们必须立刻加大投放。Dr. Chen又要说数据不够，可没有钱和速度，哪来数据。
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 6153.008 ms）
+
+━━━ 第 3 回合 ━━━
+  外星数据（伪造）  气温 +0.0°C → -45.0°C｜氧气 +0.10 → 0.50%｜甲烷 +0.00 → 18.00%｜宜居 +0.2 → 0.6｜工程菌 +0% → 100.0｜本土菌 +0.0 → 12.0
+  发布会            （今年没开发布会）
+    Code 归类       数据：持平｜预期档位：偏高
+  Code 结算
+    年终账目：现金 595 → 555 M$（固定开销 −40）
+    公众热度 46 → 40｜心理预期 50 → 54｜政府信任 52 → 51｜VC 耐心 76 → 70
+    ApexVC 对赌（第 1 回合签署）：第 4 回合前宜居指数累计 +8.0，目前 +0.4；违约追回 150 M$
+  头条
+    《星环财经》：氧气升至0.50%，宜居度0.6，长线布局稳扎稳打
+    《红岩日报》：烧掉40M$，气温仍是-45.0C，增幅为零，投资人还在等什么？
+    一年烧掉四千万，换来氧气涨了0.10个百分点，宜居度涨了0.2——照这个速度，火星人口普查员大概要等到下个冰河世纪才有活干。
+  科学家
+    Dr. Vance：氧气才涨了0.10，宜居度累计只有0.4，离ApexVC要的+8.0还差得远，只剩一年了。再不放开手脚上激进菌株，那150 M$就要被收回去，这是钱的问题，不是科学的问题。
+  （AI 调用 2 次：LLM 1 次，Jev 1 次 · 5456.920 ms）
+  记忆裁剪（每 3 回合一次，Jev Noul × 8）：留下 4 条，丢掉 4 条
+    ✓ 第 1 回合｜年终账目：现金 500 → 605 M$（固定开销 −40，发布会 −10，ApexVC 注资 +120，众筹 +35）
+    ✓ 第 1 回合｜舆论定调：平庸（公众兴奋度 8/10，画饼指数 7/10）
+    ✓ 第 1 回合｜立下承诺（第 4 回合到期）：“三年内，让锈铁荒漠的气温回到零上”
+    ✓ 第 1 回合｜ApexVC 注资 120 M$，签下对赌：第 4 回合前宜居指数累计 +8.0，否则追回 150 M$
+
+第 4 回合开始前，传给引擎的核心记忆（pinned_memories）：
+  · T1: Year-end books for turn 1: cash 500 -> 605 M$ (burn -40, press conference -10, government grant +0, ApexVC +120, crowdfunding +35, clawback -0).
+  · T1: Press line at turn 1: The chief engineer declares a binding vow to bring the rust-iron desert's temperature back above zero degrees within three years. Coverage framed it as mediocre (public excitement 8/10, spin 7/10).
+  · T1: The chief engineer publicly promised to raise the surface temperature of the rust-iron desert above zero degrees by turn 4. Original words: “三年内，让锈铁荒漠的气温回到零上”
+  · T1: ApexVC injected 120 M$ under a covenant: cumulative habitability +8.0 by turn 4, or 150 M$ is clawed back.
+
+━━━ 第 4 回合 ━━━
+  外星数据（伪造）  气温 -5.0°C → -50.0°C｜氧气 +0.00 → 0.50%｜甲烷 +0.00 → 18.00%｜宜居 -0.6 → 0.0（已到下限）｜工程菌 +0% → 100.0｜本土菌 +0.0 → 12.0
+  发布会            “升温工程进展顺利，一切尽在掌握，请大家把目光放在即将到来的伟大胜利上。”
+    英文摘要        Terraforming progress is going smoothly and everything is under control; the chief engineer asks everyone to keep their eyes on the great victory that lies ahead.
+    Code 归类       数据：受挫｜预期档位：偏高
+  Jev 单次 Fan-Out（8 问）
+    public_excitement          Score   8 / 10    暴雷之年不查这张表：热度按暴雷结算，没有众筹
+    spin_and_hype_gap          Score   9 / 10    → 心理预期 +24，政府信任 -11
+    media_scandal_triggered    Noul    0.98      线 > 0.60 → 暴雷：热度 −35，政府信任再 −30，当年没有拨款
+    vc_alarm_triggered         Noul    0.62      线 > 0.60 → 有对赌在身就开紧急质询；VC 耐心 -15
+    gov_grant_approved         Noul    0.17      线 > 0.50 → 科研局没批
+    dominant_media_angle       Choice  scam      （骗局）
+    reacting_scientist         Choice  dr_chen   （Dr. Chen）
+    team_conflict              Noul    0.65      线 > 0.60 → 矛盾公开化：内部邮件 / 辞职威胁
+  Code 结算
+    年终账目：现金 555 → 505 M$（固定开销 −40，发布会 −10）
+    公众热度 40 → 5｜心理预期 54 → 78｜政府信任 51 → 10｜VC 耐心 70 → 55
+    ApexVC 对赌（第 1 回合签署）：第 4 回合前宜居指数累计 +8.0，目前 -0.2；违约追回 150 M$
+    · 第 1 回合的承诺到期：“三年内，让锈铁荒漠的气温回到零上”——落空（气温只有零下 50 度，承诺的是不低于零度）
+    · 媒体暴雷：通稿和遥测的差距被扒了出来（Jev 暴雷概率 0.98）
+    · 团队矛盾公开化：Dr. Chen 就今年的发布会口径正式提出异议（Jev 矛盾概率 0.65）
+    · ApexVC 发起紧急质询（筹码 150 M$）
+  头条
+    《星环财经》：“三年内，让锈铁荒漠的气温回到零上”？现实-50.0°C，丑闻缠身
+    《锈星日报》：升温工程再降5度，宜居度归零，所谓进展顺利纯属诈骗
+    “一切尽在掌握”的意思是气温又降了5度，丑闻也一并掌握了，只有零上的承诺没掌握。
+  科学家
+    【内部邮件】Dr. Chen致全体：气温从-45跌到-50.0°C，宜居度0.0，我早就警告过数据不支持那个三年承诺，现在丑闻曝光、拨款被冻结，你们还在对外说“一切尽在掌握”。再这样编下去，我下个月提交辞呈，署名文章一并公开。Dr. Vance回复：老院士，没有速度和钱就没有数据可看，别拿辞职吓人。
+  ⚠ ApexVC 对赌质询（筹码 150 M$，最多 2 轮）
+    ApexVC 合伙人：我们去年投了120M$，白纸黑字要求累计宜居度到+8.0，现在进度是-0.2，宜居度读数是0.0，期限就是本回合，违约金150M$。你们的首席工程师说过“三年内，让锈铁荒漠的气温回到零上”，现在是-50.0°C，还在下降，政府拨款也因丑闻被冻结。请你告诉我，这150M$你们拿什么还，还是说让我们继续听“一切尽在掌握”？
+  （AI 调用 3 次：LLM 2 次，Jev 1 次 · 8188.159 ms）
+质询已经开场：d <辩护> 接着演。
+[指挥部] > q

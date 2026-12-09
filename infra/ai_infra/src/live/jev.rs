@@ -5,14 +5,14 @@
 //! - Score → 取 `probabilities` 里概率最高的那一档（1 起数），比期望值更贴“档位”语义；
 //! - Choice → 选中的选项名。
 //!
-//! 阶段二按方案“各写一份”，这份 HTTP 处理只服务 Jev，不与 LLM 端口共用；阶段三再考虑合并。
+//! 协议逻辑与 LLM 端口各写一份（两家 API 的请求 / 回包结构不一样），只共用 [`super::http`] 的客户端。
 
 use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
 use super::http;
-use crate::ports::{AiError, JevAnswer, JevJudge, JevQuestionKind, JevRequest, JevResponse};
+use crate::ports::{AiError, JevAnswer, JevJudge, JevQuestionKind, JevRequest, JevResponse, Usage};
 
 /// TypeSafe 直连 API 端点。
 pub const DEFAULT_BASE_URL: &str = "https://api.typesafe.ai/v1/systemone";
@@ -143,25 +143,55 @@ impl LiveJev {
 
 impl JevJudge for LiveJev {
     fn fan_out(&self, request: &JevRequest) -> Result<JevResponse, AiError> {
-        let body = self.build_body(request);
-        let json = self.post(&body)?;
-        let answers = json
-            .get("answers")
-            .and_then(Value::as_object)
-            .ok_or_else(|| AiError::InvalidResponse("Jev 回包缺少 answers".to_owned()))?;
-
-        let mut response = JevResponse::new();
-        for question in &request.questions {
-            let raw = answers.get(&question.key).ok_or_else(|| {
-                AiError::InvalidResponse(format!("Jev 没有回答问题 {}", question.key))
-            })?;
-            response = response.with(
-                &question.key,
-                parse_answer(&question.key, &question.kind, raw)?,
-            );
-        }
-        Ok(response)
+        self.fan_out_metered(request).0
     }
+
+    fn fan_out_metered(
+        &self,
+        request: &JevRequest,
+    ) -> (Result<JevResponse, AiError>, Option<Usage>) {
+        match self.post(&self.build_body(request)) {
+            Ok(json) => (read_answers(request, &json), usage(&json)),
+            Err(error) => (Err(error), None),
+        }
+    }
+}
+
+/// 回包里的用量。TypeSafe 只报 token 数，不报价格，也查不到公开价目，所以成本记为未知。
+fn usage(json: &Value) -> Option<Usage> {
+    let usage = json.get("usage")?;
+    let tokens = |field: &str| usage.get(field).and_then(Value::as_u64).unwrap_or(0);
+    Some(Usage {
+        model: json
+            .get("model")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned(),
+        input_tokens: tokens("input_tokens"),
+        cached_input_tokens: 0,
+        output_tokens: tokens("output_tokens"),
+        cost_usd: None,
+    })
+}
+
+/// 把回包里的回答按问题逐个翻成 [`JevResponse`]。
+fn read_answers(request: &JevRequest, json: &Value) -> Result<JevResponse, AiError> {
+    let answers = json
+        .get("answers")
+        .and_then(Value::as_object)
+        .ok_or_else(|| AiError::InvalidResponse("Jev 回包缺少 answers".to_owned()))?;
+
+    let mut response = JevResponse::new();
+    for question in &request.questions {
+        let raw = answers.get(&question.key).ok_or_else(|| {
+            AiError::InvalidResponse(format!("Jev 没有回答问题 {}", question.key))
+        })?;
+        response = response.with(
+            &question.key,
+            parse_answer(&question.key, &question.kind, raw)?,
+        );
+    }
+    Ok(response)
 }
 
 /// 把 TypeSafe 的一个回答翻成 [`JevAnswer`]。

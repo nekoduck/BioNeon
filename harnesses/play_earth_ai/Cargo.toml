@@ -1,0 +1,15 @@
+[package]
+name = "play_earth_ai"
+description = "[Gate 3 验收台] 阶段三独立人工体验测试台（硅谷画饼与危机公关文字模拟器）"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+contracts.workspace = true
+earth_ai.workspace = true
+ai_infra.workspace = true

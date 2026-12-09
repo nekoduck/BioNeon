@@ -1,0 +1,9 @@
+# —— 进程二：全新启动，读进程一在第 3 回合结算后存的档，敲同样的命令 ——
+load target/play_mvp/cross.json
+t #1
+t #1
+d #1
+t #1
+h
+save target/play_mvp/cross_reloaded.json
+q

@@ -105,8 +105,9 @@ pub mod field_docs {
     /// 每个任务指令开头的语言规则。字段说明本身是英文写的，不把语言要求单独讲清楚，
     /// 模型容易跟着说明的语言把中文字段写成英文。
     pub const LANGUAGE_RULE: &str = "Language rule: every field whose name ends in _zh must be \
-        written entirely in Simplified Chinese (简体中文); strain ids may appear as-is. Every \
-        field whose name ends in _en must be in English.";
+        written entirely in Simplified Chinese (简体中文) with full-width Chinese punctuation \
+        (，。：；); strain ids may appear as-is. Every field whose name ends in _en must be in \
+        English.";
     pub const SUMMARY_EN: &str = "One concise English sentence that keeps every claimed \
         capability and every stated cost or trade-off of the player's idea, and adds nothing.";
     // `_zh` 字段的说明用中文写：说明的语言就是内容的语言，模型不会被英文说明带成英文。
@@ -122,7 +123,8 @@ pub mod field_docs {
         fields; write 0 for every trait the patch leaves unchanged.";
     pub const MUTATION_NAME_ZH: &str = "用简体中文写：突变体或生态事件的简短名称。";
     pub const DESCRIPTION_ZH: &str = "用简体中文写，最多三句。故事以 decisive_pressure 为落点，\
-        其他变化按实际大小如实描述，不夸大。不写性状数值；星球事实可以照 state 原样引用。";
+        其他变化按实际大小如实描述，不夸大。不写性状数值；星球事实可以照 state 原样引用。\
+        只写这颗星球上发生的事，不提玩家、游戏或规则。";
     pub const MUTATION_FACT_EN: &str =
         "One English sentence stating the event, consistent with the planetary facts.";
     pub const PATCHES: &str = "One patch per living strain the event changes.";
@@ -196,7 +198,21 @@ fn invent_mutation_instruction() -> String {
          decisive_pressure is the game's own reading of what pushed the ecosystem to a turning \
          point. Stay strictly consistent with the planetary facts and refer only to living \
          strains, by id. living_strain_traits gives each living strain's current values: size \
-         every modifier against them and against how pivotal the event is.\n{}\n\
+         every modifier against them and against how pivotal the event is. Native life is not \
+         one of the listed strains and has no id: write 本土生命 or 本土菌群 in _zh fields and \
+         'native life' in _en fields.\nWhat each direction \
+         means and changes. symbiosis: surviving engineered cells shelter with a native partner; \
+         it widens a tolerance at the cost of growth. predation: a native organism turns \
+         predator on an engineered strain, usually the one that is booming; the predator is \
+         always native life and never an engineered strain, the event is named after the native \
+         predator, and the patch goes on the strain being eaten, lowering its growth and its \
+         gas output. parasitic_escape: a virus or parasite that lost its native host jumps to \
+         an engineered strain and drains it. runaway_growth: a strain grows or emits its own \
+         gas faster, at a higher cost and with less stability. A mutant born of runaway_growth \
+         never becomes more tolerant of what is killing the strains: when decisive_pressure \
+         names cold or heat as the killer, leave temp_min, temp_max and radiation_resist at 0 \
+         and do not turn the strain into a producer of a gas it did not make before; the mutant \
+         gains no protection and the deaths go on.\n{}\n\
          Output JSON fields:\n{}\nEach patch has:\n{}\nModifier fields:\n{}",
         field_docs::LANGUAGE_RULE,
         field_list(&[
@@ -375,22 +391,30 @@ pub fn design_patch(
 const DIRECTION_DESCRIPTIONS: [(&str, &str); 5] = [
     (
         "symbiosis",
-        "survivors of a cold or lethal crash pair up with another organism to endure, trading \
-         metabolites for shelter",
+        "the engineered strains themselves are dying en masse this year (engineered biomass \
+         fell sharply, as in a cold crash) and their survivors pair up with surviving native \
+         organisms to endure, trading metabolites for shelter; only possible while native life \
+         is still present (native_biomass above 0)",
     ),
     (
         "predation",
-        "an organism evolves to attack, prey on, or parasitize a booming strain, often after an \
-         oxygen or resource shock",
+        "a native organism evolves to attack, prey on, or parasitize a booming engineered \
+         strain, typically when an oxygen surge is poisoning native life while the engineered \
+         strains keep growing; only possible while native life is still present \
+         (native_biomass above 0)",
     ),
     (
         "runaway_growth",
-        "a deregulated strain grows or emits gas without control, as under runaway heating or a \
-         chaotic die-off",
+        "a deregulated engineered strain grows or emits gas without control: under runaway \
+         heating, or after a mass die-off of the engineered strains themselves \
+         (engineered_change_pct sharply negative), including one that leaves the survivors with \
+         no native partner",
     ),
     (
         "parasitic_escape",
-        "a virus or parasite that lost its native host jumps to the engineered strains",
+        "an engineered virus (virus_strain_id is listed) is losing its native host: native life \
+         has all but collapsed while the engineered strains are not dying, so the virus jumps \
+         to the engineered strains",
     ),
     (
         DIRECTION_NONE,
@@ -446,7 +470,8 @@ pub fn mutation_pressure(facts: &PressureFacts) -> JevRequest {
 /// 突变第 2 步（LLM）：压力过线后，发明一个涌现突变体。
 ///
 /// 在 Jev 看过的事实之外，再给 LLM 两项 Code 算好的东西：危机裁定（叙事落点，
-/// 免得它从原始数字里自己估量轻重）和活着的菌株的当前数值（补丁量级参照）。
+/// 免得它从原始数字里自己估量轻重；工程菌是冻死或热死的，死因一并写上）
+/// 和活着的菌株的当前数值（补丁量级参照）。
 /// 这两项不进 Jev 的 state，Jev 的判定口径不变。
 pub fn invent_mutation(
     facts: &PressureFacts,
@@ -459,7 +484,7 @@ pub fn invent_mutation(
         instruction: invent_mutation_instruction(),
         state: facts
             .to_state()
-            .with(keys::DECISIVE_PRESSURE, crisis.describe_en())
+            .with(keys::DECISIVE_PRESSURE, facts.decisive_pressure_en(crisis))
             .with(keys::LIVING_STRAIN_TRAITS, facts.living_traits_en())
             .with(keys::JEV_MUTATION_DIRECTION, direction_choice(direction))
             .with(keys::JEV_COLLAPSE_RISK, collapse_risk.to_string()),

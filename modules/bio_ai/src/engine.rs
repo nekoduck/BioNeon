@@ -15,9 +15,8 @@ use contracts::{
 
 use crate::drafts::{self, IdeaSummaryDraft, MutationDraft, PatchDraft};
 use crate::facts::{Crisis, PressureFacts};
-use crate::live::{FallbackLlm, LiveDeepSeek, LiveJev, LiveLlm};
 use crate::policy::{self, ClampNote};
-use crate::ports::{AiError, JevJudge, LlmGenerator};
+use crate::ports::{AiError, JevJudge, LlmGenerator, LlmTask};
 use crate::prompts::{self, keys};
 use crate::scripted::{ScriptedJev, ScriptedLlm};
 use crate::trace::{TraceLog, TracedJev, TracedLlm};
@@ -38,18 +37,18 @@ const ETHICS_WEIGHT: f64 = 0.7;
 /// AI 基因工坊与生态涌现引擎。
 pub struct BioAiEngine {
     jev: Box<dyn JevJudge>,
-    llm: Box<dyn LlmGenerator>,
+    llm: Box<dyn LlmGenerator<LlmTask>>,
 }
 
 impl BioAiEngine {
     /// 用给定的 Jev 与 LLM 实现装配引擎。
-    pub fn new(jev: Box<dyn JevJudge>, llm: Box<dyn LlmGenerator>) -> Self {
+    pub fn new(jev: Box<dyn JevJudge>, llm: Box<dyn LlmGenerator<LlmTask>>) -> Self {
         Self { jev, llm }
     }
 
     /// 硬编码阶段的装配：剧本 Jev + 剧本 LLM，不发任何网络请求。
     pub fn scripted() -> Self {
-        Self::new(Box::new(ScriptedJev), Box::new(ScriptedLlm::default()))
+        Self::new(Box::new(ScriptedJev), Box::new(ScriptedLlm))
     }
 
     /// 同 [`BioAiEngine::scripted`]，并记录每一次 AI 调用，供体验台展示原始问答与耗时。
@@ -57,11 +56,7 @@ impl BioAiEngine {
         let log = TraceLog::new();
         let engine = Self::new(
             Box::new(TracedJev::new(Box::new(ScriptedJev), log.clone())),
-            Box::new(TracedLlm::new(
-                Box::new(ScriptedLlm::default()),
-                "剧本",
-                log.clone(),
-            )),
+            Box::new(TracedLlm::new(Box::new(ScriptedLlm), "剧本", log.clone())),
         );
         (engine, log)
     }
@@ -69,15 +64,19 @@ impl BioAiEngine {
     /// 真实 AI 装配：Jev 读 `JEV_KEY`、LLM 读 `CLAUDE_KEY`，走官方 HTTP 端点。
     /// 配了 `DPSK_KEY` 时，Claude 被拒答的生成请求由 DeepSeek 兜底。
     pub fn live_from_env() -> Result<Self, AiError> {
-        Ok(Self::new(Box::new(LiveJev::from_env()?), live_llm(None)?))
+        Ok(Self::new(
+            ai_infra::live::jev_from_env::<LlmTask>(None)?,
+            ai_infra::live::llm_from_env(None)?,
+        ))
     }
 
     /// 同 [`BioAiEngine::live_from_env`]，并记录每一次真实 AI 调用，供体验台展示原始问答与耗时。
     pub fn live_from_env_with_trace() -> Result<(Self, TraceLog), AiError> {
         let log = TraceLog::new();
-        let jev = LiveJev::from_env()?;
-        let llm = live_llm(Some(&log))?;
-        let engine = Self::new(Box::new(TracedJev::new(Box::new(jev), log.clone())), llm);
+        let engine = Self::new(
+            ai_infra::live::jev_from_env(Some(&log))?,
+            ai_infra::live::llm_from_env(Some(&log))?,
+        );
         Ok((engine, log))
     }
 
@@ -280,9 +279,10 @@ impl IBioAIEngine for BioAiEngine {
         planet_ctx: &PlanetSnapshot,
         delta: &PlanetDelta,
         active_strains: &[StrainSpec],
+        turn_events: &[WorldEvent],
     ) -> Option<MutationEvent> {
-        // 1. Code 先算事实。没有活着的工程菌就没有可突变的对象，不必问 Jev。
-        let facts = PressureFacts::compute(planet_ctx, delta, active_strains);
+        // 1. Code 先算事实（死因照阶段一的事件取）。没有活着的工程菌就没有可突变的对象，不必问 Jev。
+        let facts = PressureFacts::compute(planet_ctx, delta, active_strains, turn_events);
         facts.living().next()?;
 
         // 2. 混合触发的“先算”：明显平静由 Code 直接压制，连 Jev 都不调。
@@ -352,33 +352,6 @@ impl IBioAIEngine for BioAiEngine {
             fact_en: draft.fact_en,
             patches,
         })
-    }
-}
-
-/// 装配真实 LLM 生成器：主模型 Claude，配了 `DPSK_KEY` 时再叠一层 DeepSeek 兜底。
-///
-/// `log` 为 `Some` 时，主、兜底各自单独记录到调用轨迹，兜底切换在体验台里看得见；组合层
-/// [`FallbackLlm`] 本身不单独记一条。没配兜底 key 就只有主模型。
-fn live_llm(log: Option<&TraceLog>) -> Result<Box<dyn LlmGenerator>, AiError> {
-    fn traced(
-        inner: Box<dyn LlmGenerator>,
-        source: &str,
-        log: Option<&TraceLog>,
-    ) -> Box<dyn LlmGenerator> {
-        match log {
-            Some(log) => Box::new(TracedLlm::new(inner, source, log.clone())),
-            None => inner,
-        }
-    }
-
-    let claude = traced(Box::new(LiveLlm::from_env()?), "Claude", log);
-    match LiveDeepSeek::from_env() {
-        Ok(deepseek) => {
-            let deepseek = traced(Box::new(deepseek), "DeepSeek（兜底）", log);
-            Ok(Box::new(FallbackLlm::new(claude, deepseek)))
-        }
-        // 没配 DPSK_KEY：没有兜底，只有主模型。拒答仍按“没有产出”降级。
-        Err(_) => Ok(claude),
     }
 }
 

@@ -12,6 +12,8 @@ use crate::prompts::{self, keys};
 /// 剧本要用到的事实，从 state 里读回。
 #[derive(Debug, Clone, PartialEq)]
 pub struct PressureReading {
+    /// 刚结算完的那一回合：同一场景有多个变体时按它轮换。
+    pub turn: u32,
     pub temp_c: f64,
     pub temp_change_c: f64,
     pub o2_pct: f64,
@@ -35,7 +37,10 @@ impl PressureReading {
                 .ok_or_else(|| AiError::Unavailable(format!("硬编码剧本需要 state 里的数值 {key}")))
         };
         let id = |key: &str| state.get(key).map(str::to_owned);
+        // 回合数是整数，写进 state 时没有小数位，读回来不会有舍入。
+        let turn = number(keys::TURN)? as u32;
         Ok(Self {
+            turn,
             temp_c: number(keys::TEMP_C)?,
             temp_change_c: number(keys::TEMP_CHANGE_C)?,
             o2_pct: number(keys::O2_PCT)?,
@@ -159,13 +164,14 @@ impl Scene {
         }
     }
 
-    /// LLM 草稿：这个场景下的突变体。同一场景有多个变体时按 `draw` 轮换。
-    /// 不过线的场景没有草稿。
-    pub fn mutation_draft(self, reading: &PressureReading, draw: usize) -> Option<MutationDraft> {
+    /// LLM 草稿：这个场景下的突变体。同一场景有多个变体时按回合数轮换：
+    /// 连着几年落在同一个场景里，每年出的是不同的突变体；同一回合的事实永远对应同一份草稿，
+    /// 读档接着玩和不读档直接玩出的是同一个。不过线的场景没有草稿。
+    pub fn mutation_draft(self, reading: &PressureReading) -> Option<MutationDraft> {
         match self {
             Self::ColdCrash => {
                 let target = reading.most_declined.as_deref()?;
-                Some(if draw % 2 == 0 {
+                Some(if reading.turn % 2 == 0 {
                     under_ice_mat(reading, target)
                 } else {
                     ice_vein_lodger(reading, target)
@@ -184,7 +190,14 @@ impl Scene {
                 reading,
                 reading.top_ch4_producer.as_deref()?,
             )),
-            Self::DieOff => Some(hypermutator(reading, reading.most_declined.as_deref()?)),
+            Self::DieOff => {
+                let target = reading.most_declined.as_deref()?;
+                Some(match reading.turn % 3 {
+                    0 => hypermutator(reading, target),
+                    1 => necromass_glutton(reading, target),
+                    _ => unchecked_divider(reading, target),
+                })
+            }
             Self::Moderate | Self::Mild | Self::Calm => None,
         }
     }
@@ -396,7 +409,7 @@ fn thermophile_bloom(reading: &PressureReading, target: &str) -> MutationDraft {
     }
 }
 
-/// 大规模死亡：靠高突变率试错活下来的幸存株。
+/// 大规模死亡 · 变体一：靠高突变率试错活下来的幸存株。
 fn hypermutator(reading: &PressureReading, target: &str) -> MutationDraft {
     let die = -reading.engineered_change_pct;
     let temp = reading.temp_c;
@@ -425,6 +438,76 @@ fn hypermutator(reading: &PressureReading, target: &str) -> MutationDraft {
                 growth_rate: 0.25,
                 atp_cost: -0.5,
                 mutation_risk: 0.20,
+                ..StrainModifiers::default()
+            },
+        )],
+    }
+}
+
+/// 大规模死亡 · 变体二：幸存者改吃同类的残骸，疯长。
+fn necromass_glutton(reading: &PressureReading, target: &str) -> MutationDraft {
+    let die = -reading.engineered_change_pct;
+    let temp = reading.temp_c;
+    let o2 = reading.o2_pct;
+    MutationDraft {
+        name_zh: "残骸暴食株".to_owned(),
+        description_zh: format!(
+            "工程菌一年内死掉 {die:.0}%（当前气温 {temp:.1}°C，氧气 {o2:.1}%）。\
+             遍地都是同类的残骸，{target} 的一支幸存者丢掉了营养感应的开关，\
+             泡在死细胞释放的有机碳和磷里敞开了分裂：长得快，也省事。"
+        ),
+        fact_en: format!(
+            "After {die:.0}% of engineered biomass died (temperature {temp:.1}C, O2 {o2:.1}%), \
+             a lineage of strain {target} lost its nutrient-sensing brake and began bingeing on \
+             the remains of its own dead."
+        ),
+        patches: vec![patch(
+            target,
+            "残骸暴食株",
+            "营养感应开关失活，直接吸收死细胞释放的有机碳和磷：分裂加快，维持能耗下降。",
+            "残骸吃完之后，这种长法供不起。",
+            "lost its nutrient-sensing brake and feeds on the remains of dead cells: divides \
+             faster at a lower running cost, for as long as the remains last."
+                .to_owned(),
+            StrainModifiers {
+                growth_rate: 0.30,
+                atp_cost: -0.3,
+                mutation_risk: 0.10,
+                ..StrainModifiers::default()
+            },
+        )],
+    }
+}
+
+/// 大规模死亡 · 变体三：细胞周期检查点失活，分裂停不下来。
+fn unchecked_divider(reading: &PressureReading, target: &str) -> MutationDraft {
+    let die = -reading.engineered_change_pct;
+    let temp = reading.temp_c;
+    let o2 = reading.o2_pct;
+    MutationDraft {
+        name_zh: "分裂失控株".to_owned(),
+        description_zh: format!(
+            "工程菌一年内死掉 {die:.0}%（当前气温 {temp:.1}°C，氧气 {o2:.1}%）。\
+             {target} 的幸存者里，一支细胞周期检查点失活的谱系占了上风：\
+             不等 DNA 复制完就分裂，分裂得比谁都快，子代却一代比一代小。"
+        ),
+        fact_en: format!(
+            "After {die:.0}% of engineered biomass died (temperature {temp:.1}C, O2 {o2:.1}%), \
+             a lineage of strain {target} with a broken cell-cycle checkpoint took over: it \
+             divides before its DNA has finished copying."
+        ),
+        patches: vec![patch(
+            target,
+            "分裂失控株",
+            "细胞周期检查点失活，不等 DNA 复制完就分裂：增殖大幅加快。",
+            "分裂太快，能耗上升，复制出错的子代越来越多。",
+            "lost its cell-cycle checkpoint: divides much faster, at a higher ATP cost and \
+             with more replication errors."
+                .to_owned(),
+            StrainModifiers {
+                growth_rate: 0.35,
+                atp_cost: 0.5,
+                mutation_risk: 0.15,
                 ..StrainModifiers::default()
             },
         )],

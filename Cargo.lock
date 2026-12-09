@@ -3,6 +3,14 @@
 version = 4
 
 [[package]]
+name = "ai_infra"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde_json",
+]
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -24,8 +32,8 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 name = "bio_ai"
 version = "0.1.0"
 dependencies = [
+ "ai_infra",
  "contracts",
- "reqwest",
  "serde",
  "serde_json",
 ]
@@ -122,6 +130,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn",
+]
+
+[[package]]
+name = "earth_ai"
+version = "0.1.0"
+dependencies = [
+ "ai_infra",
+ "contracts",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -507,6 +525,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
+name = "orchestrator"
+version = "0.1.0"
+dependencies = [
+ "bio_ai",
+ "contracts",
+ "earth_ai",
+ "eco_sim",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -527,11 +557,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "play_earth_ai"
+version = "0.1.0"
+dependencies = [
+ "ai_infra",
+ "contracts",
+ "earth_ai",
+]
+
+[[package]]
 name = "play_eco_sim"
 version = "0.1.0"
 dependencies = [
  "contracts",
  "eco_sim",
+]
+
+[[package]]
+name = "play_mvp"
+version = "0.1.0"
+dependencies = [
+ "contracts",
+ "orchestrator",
 ]
 
 [[package]]

@@ -2,7 +2,10 @@
 //!
 //! Jev 不做数学。涨跌幅、死亡比例、谁跌得最惨、谁是产氧主力，都在这里算好写进英文 state。
 
-use contracts::{MutationDirection, PlanetDelta, PlanetSnapshot, StrainCategory, StrainSpec};
+use contracts::{
+    MutationDirection, PlanetDelta, PlanetSnapshot, SourceModule, StrainCategory, StrainSpec,
+    WorldEvent,
+};
 
 use crate::policy;
 use crate::ports::AiState;
@@ -86,13 +89,32 @@ impl Crisis {
             Self::MethaneRunaway => {
                 "runaway heating: the planet is overheating fast while methane producers thrive"
             }
-            Self::DieOff => "mass die-off of the engineered strains with no single dominant cause",
+            Self::DieOff => "mass die-off of the engineered strains",
             Self::Ambiguous => {
                 "no single decisive crisis: moderate stress that the judge rated as pivotal"
             }
             Self::Calm => "a calm year with no pivotal pressure",
         }
     }
+}
+
+/// 阶段一这一年给某株菌写下的死因：它的“菌量下降 / 灭绝”事件里冒号后面那一段。
+///
+/// 事件原文形如 `Strain 'name' (strain-1) declined from 83.3 to 67.7: cold (mean temperature
+/// -62.1 C is below its minimum -60.0 C).`，按括号里的菌株 ID 认。
+pub fn decline_cause_en(turn_events: &[WorldEvent], strain_id: &str) -> Option<String> {
+    let tag = format!("({strain_id})");
+    turn_events
+        .iter()
+        .filter(|event| event.source_module == SourceModule::EcoSim)
+        .find_map(|event| {
+            let (_, rest) = event.fact_en.split_once(&tag)?;
+            if !(rest.contains("declined from") || rest.contains("went extinct")) {
+                return None;
+            }
+            let (_, cause) = rest.split_once(": ")?;
+            Some(cause.trim().trim_end_matches('.').to_owned())
+        })
 }
 
 /// 相对变化（%）；原值为 0 时记 0。
@@ -114,10 +136,15 @@ pub struct StrainFact {
     pub toxin_clear_rate: f64,
     /// 变异风险 (0~1)：基因工坊按 Jev 判的基因不稳定程度累加上来的。
     pub mutation_risk: f64,
+    /// 耐温区间 (°C)。
+    pub temp_min: f64,
+    pub temp_max: f64,
     /// 本回合结算前的生物量。
     pub before: f64,
     /// 本回合结算后的生物量；0 即灭绝。
     pub after: f64,
+    /// 阶段一写下的这一年的死因（菌量下降或灭绝时才有），原样取自它的事件。
+    pub decline_cause_en: Option<String>,
     /// 菌株当前全部数值的英文简述（与基因魔改时的基础菌株简述同一种写法），
     /// 给 LLM 做突变补丁的量级参照。
     pub traits_en: String,
@@ -180,10 +207,13 @@ pub struct PressureFacts {
 
 impl PressureFacts {
     /// 从快照、变化量和在轨菌株算出事实。菌株在变化量里没有记录时，按生物量没变处理。
+    ///
+    /// 菌株的死因不在这里算：照 `turn_events` 里阶段一写下的原话取。
     pub fn compute(
         planet: &PlanetSnapshot,
         delta: &PlanetDelta,
         active_strains: &[StrainSpec],
+        turn_events: &[WorldEvent],
     ) -> Self {
         let strains: Vec<StrainFact> = active_strains
             .iter()
@@ -202,8 +232,11 @@ impl PressureFacts {
                     ch4_delta: strain.ch4_delta,
                     toxin_clear_rate: strain.toxin_clear_rate,
                     mutation_risk: strain.mutation_risk,
+                    temp_min: strain.temp_min,
+                    temp_max: strain.temp_max,
                     before,
                     after,
+                    decline_cause_en: decline_cause_en(turn_events, &strain.id),
                     traits_en: prompts::strain_brief_en(strain),
                 }
             })
@@ -269,6 +302,30 @@ impl PressureFacts {
             Crisis::Ambiguous
         } else {
             Crisis::Calm
+        }
+    }
+
+    /// 跌得最惨那株菌这一年的死因：阶段一在它的事件里写下的原话（冻死、热死、饿死、辐射、
+    /// 被本土菌挤占、宿主不足）。阶段一没有写（下降不到报告线）时为 `None`。
+    pub fn die_off_cause_en(&self) -> Option<String> {
+        let fact = self.most_declined()?;
+        let cause = fact.decline_cause_en.as_deref()?;
+        Some(format!("{} is dying of {cause}", fact.id))
+    }
+
+    /// 给 LLM 看的叙事落点：Code 的危机裁定，算得出死因时把死因一并写上。
+    ///
+    /// 大规模死亡而又算不出死因时照实说“没有单一主因”。
+    pub fn decisive_pressure_en(&self, crisis: Crisis) -> String {
+        let verdict = crisis.describe_en();
+        match (self.die_off_cause_en(), crisis) {
+            // 中间地带而又算得出死因：死因就是落点，不再带上“没有单一的决定性危机”那句裁定。
+            (Some(cause), Crisis::Ambiguous) => {
+                format!("engineered cells are dying this year; what is killing them: {cause}")
+            }
+            (Some(cause), _) => format!("{verdict}; what killed the engineered cells: {cause}"),
+            (None, Crisis::DieOff) => format!("{verdict} with no single dominant cause"),
+            (None, _) => verdict.to_owned(),
         }
     }
 

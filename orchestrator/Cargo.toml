@@ -1,0 +1,18 @@
+[package]
+name = "orchestrator"
+description = "[阶段四 / 模块 4] 主循环编排器：中央状态机 + 事件账本，按五步时序总装三个引擎"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+contracts.workspace = true
+eco_sim.workspace = true
+bio_ai.workspace = true
+earth_ai.workspace = true
+serde.workspace = true
+serde_json.workspace = true

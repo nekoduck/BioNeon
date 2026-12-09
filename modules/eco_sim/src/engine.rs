@@ -105,7 +105,7 @@ impl EcoSimEngine {
             year,
             0.5,
             format!(
-                "Strain '{}' ({}) was patched: {}",
+                "Strain '{}' ({}) acquired a new trait: {}",
                 colony.name, colony.id, patch.fact_en
             ),
             format!(
@@ -128,6 +128,10 @@ impl IEcoSimEngine for EcoSimEngine {
         self.planet.clone()
     }
 
+    fn active_strains(&self) -> Vec<StrainSpec> {
+        self.colonies.clone()
+    }
+
     fn validate_strain_budget(&self, strain: &StrainSpec) -> (bool, f64) {
         (
             strain.atp_cost <= ATP_BUDGET,
@@ -138,8 +142,8 @@ impl IEcoSimEngine for EcoSimEngine {
     fn deploy_strain(&mut self, strain: StrainSpec, payload_tier: PayloadTier) {
         let year = self.planet.turn;
         let (tier_en, tier_zh) = match payload_tier {
-            PayloadTier::Probe => ("probe", "探针"),
-            PayloadTier::Ark => ("ark", "方舟"),
+            PayloadTier::Probe => ("A probe", "探针"),
+            PayloadTier::Ark => ("An ark", "方舟"),
         };
         let (payload, sheltered) = match launch::land(payload_tier, &mut self.rng) {
             Landing::Crashed => {
@@ -176,7 +180,7 @@ impl IEcoSimEngine for EcoSimEngine {
                     year,
                     0.2,
                     format!(
-                        "A {tier_en} resupplied strain '{}' ({}): biomass {stock_before:.1} -> {:.1}.",
+                        "{tier_en} resupplied strain '{}' ({}): biomass {stock_before:.1} -> {:.1}.",
                         colony.name, colony.id, colony.biomass
                     ),
                     format!(
@@ -190,7 +194,7 @@ impl IEcoSimEngine for EcoSimEngine {
                     year,
                     0.3,
                     format!(
-                        "A {tier_en} delivered strain '{}' ({}) with biomass {payload:.0}.",
+                        "{tier_en} delivered strain '{}' ({}) with biomass {payload:.0}.",
                         strain.name, strain.id
                     ),
                     format!(
@@ -431,6 +435,16 @@ fn colony_event(
             format!(
                 "辐射致死（辐射 {:.0} 高于抗性 {:.0}）",
                 env.radiation_idx, colony.radiation_resist
+            ),
+        ),
+        LimitingFactor::Oxygen => (
+            format!(
+                "oxygen poisoning (O2 {:.1}% is toxic to this strict anaerobe)",
+                env.o2_pct
+            ),
+            format!(
+                "氧气中毒（氧气 {:.1}%，产甲烷的菌是严格厌氧菌）",
+                env.o2_pct
             ),
         ),
         LimitingFactor::NativeCompetition => (
