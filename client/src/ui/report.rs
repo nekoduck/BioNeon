@@ -579,13 +579,17 @@ fn epilogue(session: &Session) -> &'static str {
     let frozen = planet.temp_c <= eco_sim::atmosphere::ICEBALL_TEMP_C;
     // 比开局冷了一截：画面上的冰帽已经明显往赤道推。
     let icing = planet.temp_c <= start_temp - 8.0;
-    match (frozen, icing, alive) {
-        (true, _, true) => "Rust-1 冻成了一颗冰球，但冰层下还有你的菌群在呼吸。",
-        (true, _, false) => "Rust-1 冻成了一颗冰球，冰层下再没有活物。",
-        (false, true, true) => "Rust-1 的冰盖一路向赤道推进，你留下的菌群还在冰缘坚持。",
-        (false, true, false) => "Rust-1 的冰盖一路向赤道推进，你送去的菌群一株也没能留下。",
-        (false, false, true) => "Rust-1 仍是一颗锈色的星球，但你留下的菌群还在那里。",
-        (false, false, false) => "Rust-1 仍是一颗锈色的星球，你送去的菌群一株也没能留下。",
+    // 一枚火箭也没发过，就没有“送去的菌群”可说。
+    let sent = !session.campaign.launches().is_empty();
+    match (frozen, icing, alive, sent) {
+        (true, _, true, _) => "Rust-1 冻成了一颗冰球，但冰层下还有你的菌群在呼吸。",
+        (true, _, false, _) => "Rust-1 冻成了一颗冰球，冰层下再没有活物。",
+        (false, true, true, _) => "Rust-1 的冰盖一路向赤道推进，你留下的菌群还在冰缘坚持。",
+        (false, true, false, true) => "Rust-1 的冰盖一路向赤道推进，你送去的菌群一株也没能留下。",
+        (false, true, false, false) => "Rust-1 的冰盖一路向赤道推进，而你一株菌也没有送上去。",
+        (false, false, true, _) => "Rust-1 仍是一颗锈色的星球，但你留下的菌群还在那里。",
+        (false, false, false, true) => "Rust-1 仍是一颗锈色的星球，你送去的菌群一株也没能留下。",
+        (false, false, false, false) => "Rust-1 仍是一颗锈色的星球，你一株菌也没有送上去。",
     }
 }
 

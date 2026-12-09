@@ -18,10 +18,10 @@ use eco_sim::engine::SOIL_MAX;
 use eco_sim::planet::{
     O2_BAND_PCT, RADIATION_MAX, SOIL_MIN, TEMP_BAND_C, TOXIN_MAX, habitability_checklist,
 };
-use orchestrator::{PatchSource, shown_habitability};
+use orchestrator::{Colony, PatchSource, YearReport, shown_habitability};
 
 use super::{Frame, try_advance};
-use crate::session::{Marker, MarkerKind, Modal, RocketFx, Session, Settings, Tone};
+use crate::session::{Marker, MarkerKind, Modal, RocketFx, Session, Settings, Tone, Turnover};
 use crate::text;
 use crate::theme::{
     self, body, bold, brackets, category_color, display, hud_frame, meter, neon_button, palette::*,
@@ -56,6 +56,103 @@ impl Tips {
             response
         }
     }
+}
+
+/// 年度过场里 HUD 停在哪一刻。内核在过场开始时就把这一年结算完了，星球画面（visual.rs）再按
+/// [`Turnover::climate_progress`] 从结算前过渡到结算后。HUD 跟着同一条时间轴：年份停在正在推演的这一年，
+/// 宜居指数、体征和菌量从结算前滚到结算后，新菌落等自己的火箭落地才进列表，快讯不提前播这一年的事件。
+/// 过场播完、年报弹出时，HUD 正好停在这一年最终的样子。不在过场里时没有 `Roll`，一律照当前状态画。
+#[derive(Clone, Copy)]
+struct Roll<'a> {
+    turnover: &'a Turnover,
+    report: &'a YearReport,
+    /// 从结算前到结算后的进度（0~1）。
+    t: f64,
+    now: f64,
+}
+
+impl<'a> Roll<'a> {
+    fn of(session: &'a Session, now: f64) -> Option<Self> {
+        let turnover = session.turnover.as_ref()?;
+        let report = session
+            .campaign
+            .reports()
+            .last()
+            .filter(|report| report.turn == turnover.year)?;
+        Some(Self {
+            turnover,
+            report,
+            t: f64::from(turnover.climate_progress(now)),
+            now,
+        })
+    }
+
+    fn year(&self) -> u32 {
+        self.report.turn
+    }
+
+    /// 这一刻的星球数值。
+    fn planet(&self) -> PlanetSnapshot {
+        let (before, after) = (&self.report.before, &self.report.after);
+        let mix = |from: f64, to: f64| from + (to - from) * self.t;
+        PlanetSnapshot {
+            turn: before.turn,
+            temp_c: mix(before.temp_c, after.temp_c),
+            o2_pct: mix(before.o2_pct, after.o2_pct),
+            ch4_pct: mix(before.ch4_pct, after.ch4_pct),
+            toxin_idx: mix(before.toxin_idx, after.toxin_idx),
+            radiation_idx: mix(before.radiation_idx, after.radiation_idx),
+            soil_fertility: mix(before.soil_fertility, after.soil_fertility),
+            native_biomass: mix(before.native_biomass, after.native_biomass),
+            habitability: mix(before.habitability, after.habitability),
+        }
+    }
+
+    /// 第一次落地的菌落等自己的火箭落地才进列表，和星球上的光斑一起出现。
+    /// 灭绝后重新投放的本来就在列表里（写着“已灭绝”），不藏，菌量等火箭落地才从 0 涨起来。
+    fn hides(&self, colony: &Colony) -> bool {
+        colony.landed_turn == self.year() && self.turnover.hides_colony(colony.id(), self.now)
+    }
+
+    /// 这一年有没有它的结算记录：灭绝着、也没有补给的菌落没有。
+    fn settled(&self, colony: &Colony) -> bool {
+        colony
+            .biomass_history
+            .last()
+            .is_some_and(|&(year, _)| year == self.year())
+    }
+
+    /// 菌落这一刻的菌量：从去年年末滚到今年年末。这一年才落地或复活的从 0 起，火箭落地前按 0 算。
+    fn biomass(&self, colony: &Colony) -> f64 {
+        if !self.settled(colony) {
+            return colony.spec.biomass;
+        }
+        if self.turnover.hides_colony(colony.id(), self.now) {
+            return 0.0;
+        }
+        let history = &colony.biomass_history;
+        let before = history
+            .len()
+            .checked_sub(2)
+            .and_then(|index| history.get(index))
+            .filter(|&&(year, _)| year + 1 == self.year())
+            .map_or(0.0, |&(_, value)| value);
+        before + (colony.spec.biomass - before) * self.t
+    }
+
+    /// 这一年的净增殖跟着滚：过场开始时是 0，播完时就是年报里的数。
+    fn last_change(&self, colony: &Colony) -> f64 {
+        if self.settled(colony) {
+            colony.last_change * self.t
+        } else {
+            colony.last_change
+        }
+    }
+}
+
+/// 菌落这一帧显示的菌量；不在过场里就是当前菌量。
+fn shown_biomass(roll: Option<Roll>, colony: &Colony) -> f64 {
+    roll.map_or(colony.spec.biomass, |roll| roll.biomass(colony))
 }
 
 /// `settings_open`：设置窗口开着（它不算 `session.modal`）。
@@ -102,13 +199,18 @@ fn top_left(frame: &Frame, session: &Session, tips: Tips) {
                     ui.label(RichText::new("锈铁荒漠").font(bold(14.0)).color(RUST));
                 });
                 let campaign = &session.campaign;
-                let settled = campaign.reports().len() as u32;
+                let roll = Roll::of(session, frame.now);
+                // 过场里还停在正在推演的这一年：它不算结算完，最后一年的过场里本局也还没结束。
+                let settled = campaign.reports().len() as u32 - u32::from(roll.is_some());
+                let current = match roll {
+                    Some(roll) => Some(roll.year()),
+                    None => (!campaign.is_over()).then(|| campaign.turn()),
+                };
                 let total = campaign.total_turns();
                 ui.horizontal(|ui| {
-                    let year = if campaign.is_over() {
-                        format!("项目结束 · 共 {settled} 年")
-                    } else {
-                        format!("第 {} 年 / {total}", campaign.turn())
+                    let year = match current {
+                        Some(turn) => format!("第 {turn} 年 / {total}"),
+                        None => format!("项目结束 · 共 {settled} 年"),
                     };
                     ui.label(RichText::new(year).font(bold(13.0)).color(DIM));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -144,7 +246,7 @@ fn top_left(frame: &Frame, session: &Session, tips: Tips) {
                         Rect::from_min_size(pos2(x, rect.top()), vec2(cell, rect.height()));
                     let color = if year <= settled {
                         NEON.gamma_multiply(0.75)
-                    } else if year == campaign.turn() && !campaign.is_over() {
+                    } else if current == Some(year) {
                         AMBER
                     } else {
                         Color32::from_rgba_unmultiplied(255, 255, 255, 22)
@@ -167,12 +269,28 @@ fn habitability_gauge(frame: &Frame, session: &Session, screen: Rect, tips: Tips
             let inner = hud_frame().show(ui, |ui| {
                 ui.set_width(width);
                 let campaign = &session.campaign;
-                let planet = campaign.planet();
-                let last_delta = campaign
-                    .reports()
-                    .last()
-                    .map(|report| report.delta.habitability);
-                let best = campaign.stats().best_habitability;
+                let (planet, last_delta, best) = match Roll::of(session, frame.now) {
+                    // 过场里：指数和它的变化一起从结算前滚起，历史最高的刻度等指数越过它才挪。
+                    Some(roll) => {
+                        let planet = roll.planet();
+                        let delta = planet.habitability - roll.report.before.habitability;
+                        let history = campaign.history();
+                        let best = history[..history.len().saturating_sub(1)]
+                            .iter()
+                            .map(|before| before.habitability)
+                            .fold(planet.habitability, f64::max);
+                        (planet, Some(delta), best)
+                    }
+                    None => (
+                        campaign.planet().clone(),
+                        campaign
+                            .reports()
+                            .last()
+                            .map(|report| report.delta.habitability),
+                        campaign.stats().best_habitability,
+                    ),
+                };
+                let planet = &planet;
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("宜居指数").font(bold(14.0)).color(INK));
                     ui.label(
@@ -453,12 +571,19 @@ const VITALS_TIGHT_SPACING: f32 = 3.0;
 fn vitals(frame: &Frame, session: &Session, screen: Rect, tips: Tips) {
     let width = column_width(screen);
     let campaign = &session.campaign;
-    let planet = campaign.planet();
-    let history = campaign.history();
-    let previous = history
-        .len()
-        .checked_sub(2)
-        .and_then(|index| history.get(index));
+    // 变化量都从上一年年末算起：过场里就是结算前，数值和变化一起从那里滚起。
+    let (planet, previous) = match Roll::of(session, frame.now) {
+        Some(roll) => (roll.planet(), Some(&roll.report.before)),
+        None => {
+            let history = campaign.history();
+            let previous = history
+                .len()
+                .checked_sub(2)
+                .and_then(|index| history.get(index));
+            (campaign.planet().clone(), previous)
+        }
+    };
+    let planet = &planet;
     let id = Id::new("hud_vitals");
     // 照常排时各行有多高。只在照常排的那些帧量、记下来：收紧后量出来的高度不拿来比，
     // 不然一收紧就显得放得下，下一帧又放开，两种排法一帧一换。
@@ -588,13 +713,18 @@ fn colonies(frame: &Frame, session: &mut Session, screen: Rect, advisor_top: Opt
         .show(frame.ctx, |ui| {
             hud_frame().show(ui, |ui| {
                 ui.set_width(width);
-                let alive = session
+                let roll = Roll::of(session, now);
+                let listed: Vec<_> = session
                     .campaign
                     .colonies()
                     .iter()
-                    .filter(|c| c.alive())
+                    .filter(|colony| !roll.is_some_and(|roll| roll.hides(colony)))
+                    .collect();
+                let alive = listed
+                    .iter()
+                    .filter(|colony| shown_biomass(roll, colony) > 0.0)
                     .count();
-                let total = session.campaign.colonies().len();
+                let total = listed.len();
                 ui.horizontal(|ui| {
                     theme::section(ui, &format!("在轨菌群 · {alive}/{total}"));
                 });
@@ -613,8 +743,8 @@ fn colonies(frame: &Frame, session: &mut Session, screen: Rect, advisor_top: Opt
                     .min_scrolled_height(max_height)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        colony_list(ui, session, width);
-                        transit_list(ui, session);
+                        colony_list(ui, session, width, now);
+                        transit_list(ui, session, now);
                         queued_list(ui, session);
                         jobs_status(ui, session, now);
                     });
@@ -622,21 +752,31 @@ fn colonies(frame: &Frame, session: &mut Session, screen: Rect, advisor_top: Opt
         });
 }
 
-fn colony_list(ui: &mut Ui, session: &mut Session, width: f32) {
-    let mut colonies: Vec<_> = session.campaign.colonies().iter().collect();
-    colonies.sort_by(|a, b| {
-        b.alive()
-            .cmp(&a.alive())
-            .then(b.spec.biomass.total_cmp(&a.spec.biomass))
-    });
+fn colony_list(ui: &mut Ui, session: &mut Session, width: f32, now: f64) {
+    let roll = Roll::of(session, now);
+    // 过场里按这一刻的菌量排、画：数字、涨跌、走势线和“已灭绝”都跟着时间轴走。
+    let mut colonies: Vec<_> = session
+        .campaign
+        .colonies()
+        .iter()
+        .filter(|colony| !roll.is_some_and(|roll| roll.hides(colony)))
+        .map(|colony| (colony, shown_biomass(roll, colony)))
+        .collect();
+    colonies.sort_by(|(_, a), (_, b)| (*b > 0.0).cmp(&(*a > 0.0)).then(b.total_cmp(a)));
     if colonies.is_empty() {
-        ui.label(RichText::new("还没有菌株落地。先在基因工坊设计，再从发射台送上去。").color(DIM));
+        let empty = if in_flight(session, now).is_empty() {
+            "还没有菌株落地。先在基因工坊设计，再从发射台送上去。"
+        } else {
+            "还没有菌株落地，火箭还在路上。"
+        };
+        ui.label(RichText::new(empty).color(DIM));
         return;
     }
     let mut hovered = None;
     let mut clicked = None;
-    for colony in colonies {
-        let color = if colony.alive() {
+    for (colony, biomass) in colonies {
+        let alive = biomass > 0.0;
+        let color = if alive {
             category_color(colony.spec.category)
         } else {
             FAINT
@@ -647,28 +787,36 @@ fn colony_list(ui: &mut Ui, session: &mut Session, width: f32) {
                 ui.label(
                     RichText::new(&colony.spec.name)
                         .font(bold(14.0))
-                        .color(if colony.alive() { INK } else { DIM }),
+                        .color(if alive { INK } else { DIM }),
                 );
                 ui.label(RichText::new(colony.id()).font(display(11.0)).color(FAINT));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    if colony.alive() {
+                    if alive {
                         ui.label(
-                            RichText::new(format!("{:.1}", colony.spec.biomass))
+                            RichText::new(format!("{biomass:.1}"))
                                 .font(display(16.0))
                                 .color(color),
                         );
-                        ui.label(trend(colony.last_change, Some(true), 1));
+                        let change =
+                            roll.map_or(colony.last_change, |roll| roll.last_change(colony));
+                        ui.label(trend(change, Some(true), 1));
                     } else {
                         ui.label(RichText::new("已灭绝").font(bold(12.0)).color(DANGER));
                     }
                 });
             });
-            if colony.alive() {
-                let history: Vec<f64> = colony
+            if alive {
+                let mut history: Vec<f64> = colony
                     .biomass_history
                     .iter()
                     .map(|(_, value)| *value)
                     .collect();
+                // 这一年的点跟着菌量一起走。
+                if roll.is_some_and(|roll| roll.settled(colony))
+                    && let Some(last) = history.last_mut()
+                {
+                    *last = biomass;
+                }
                 let (rect, _) =
                     ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover());
                 if history.len() >= 2 {
@@ -676,7 +824,7 @@ fn colony_list(ui: &mut Ui, session: &mut Session, width: f32) {
                 } else {
                     // 各张卡片都按生态位上限这一把尺子画，不按病毒自己随宿主变的上限（详情里写着）：
                     // 列表按菌量排序，同一把尺子画出来的条才和数字一样从长到短。
-                    let frac = (colony.spec.biomass / BIOMASS_CAP).clamp(0.0, 1.0) as f32;
+                    let frac = (biomass / BIOMASS_CAP).clamp(0.0, 1.0) as f32;
                     let bar = Rect::from_min_size(
                         pos2(rect.left(), rect.center().y - 2.0),
                         vec2(rect.width() * frac, 4.0),
@@ -713,16 +861,36 @@ fn colony_list(ui: &mut Ui, session: &mut Session, width: f32) {
     }
 }
 
-fn transit_list(ui: &mut Ui, session: &Session) {
-    let campaign = &session.campaign;
+/// 还在飞的火箭：`(设计编号, 载荷)`。过场开始时内核已经公布了这一年的着陆结果，在途表也就空了；
+/// 可过场里的火箭还在飞，落地之前照样算在途。
+fn in_flight(session: &Session, now: f64) -> Vec<(&str, PayloadTier)> {
+    match Roll::of(session, now) {
+        Some(roll) => {
+            let elapsed = roll.turnover.elapsed(now);
+            roll.turnover
+                .rockets
+                .iter()
+                .filter(|rocket| elapsed < rocket.impact())
+                .map(|rocket| (rocket.design_id.as_str(), rocket.tier))
+                .collect()
+        }
+        None => session
+            .campaign
+            .in_transit()
+            .map(|launch| (launch.design_id.as_str(), launch.tier))
+            .collect(),
+    }
+}
+
+fn transit_list(ui: &mut Ui, session: &Session, now: f64) {
     let mut groups: Vec<(String, PayloadTier, u32)> = Vec::new();
-    for launch in campaign.in_transit() {
+    for (design_id, tier) in in_flight(session, now) {
         match groups
             .iter_mut()
-            .find(|(id, tier, _)| *id == launch.design_id && *tier == launch.tier)
+            .find(|(id, group_tier, _)| *id == design_id && *group_tier == tier)
         {
             Some(group) => group.2 += 1,
-            None => groups.push((launch.design_id.clone(), launch.tier, 1)),
+            None => groups.push((design_id.to_owned(), tier, 1)),
         }
     }
     if groups.is_empty() {
@@ -908,18 +1076,22 @@ fn news_ticker(ui: &mut Ui, session: &mut Session, width: f32, now: f64, tips: T
     );
 
     let ledger = session.campaign.ledger();
+    // 这一年结算出的事件等过场播完再播，不抢在火箭落地前面。
+    let roll = Roll::of(session, now);
     let mut items: Vec<String> = ledger
         .iter()
+        .enumerate()
         .rev()
+        .filter(|(index, _)| roll.is_none_or(|roll| !roll.turnover.settled_events.contains(index)))
         .take(10)
-        .map(|event| format!("第 {} 年 · {}", event.turn, event.display_zh))
+        .map(|(_, event)| format!("第 {} 年 · {}", event.turn, event.display_zh))
         .collect();
     if items.is_empty() {
         items.push("RUST-1 轨道指挥中心上线".to_owned());
-        items.push(format!(
-            "地表均温 {:.0}°C，大气以甲烷为主，辐射强烈",
-            session.campaign.planet().temp_c
-        ));
+        let temp_c = roll.map_or(session.campaign.planet().temp_c, |roll| {
+            roll.report.before.temp_c
+        });
+        items.push(format!("地表均温 {temp_c:.0}°C，大气以甲烷为主，辐射强烈"));
         items.push(format!(
             "{} 年内把宜居指数推到 {HABITABILITY_WIN_THRESHOLD:.0}，人类就能移民",
             session.campaign.total_turns()
@@ -947,23 +1119,21 @@ fn news_ticker(ui: &mut Ui, session: &mut Session, width: f32, now: f64, tips: T
 
 /// `controls_fit`：底栏排得下全部按钮。
 fn end_turn(ui: &mut Ui, session: &mut Session, now: f64, controls_fit: bool, tips: Tips) {
-    if session.campaign.is_over() {
+    // 最后一年在过场开始时就结算完了，可结局要等过场播完才揭晓：过场里按钮照样写推演中。
+    if session.campaign.is_over() && session.turnover.is_none() {
         if neon_button(ui, "查看结局", VIOLET, true, END_TURN_BUTTON).clicked() {
             session.modal = Modal::Ending;
         }
         return;
     }
-    let (label, enabled, reason) = match session.can_advance() {
-        Ok(()) => ("推进一年  ▶", true, None),
-        Err(reason) => (
-            if session.campaign.is_over() {
-                "项目结束"
-            } else {
-                "推演中…"
-            },
-            false,
-            Some(reason),
-        ),
+    let reason = if session.turnover.is_some() {
+        Some("推演中")
+    } else {
+        session.can_advance().err()
+    };
+    let (label, enabled) = match reason {
+        None => ("推进一年  ▶", true),
+        Some(_) => ("推演中…", false),
     };
     let response = neon_button(ui, label, AMBER, enabled, END_TURN_BUTTON);
     if response.clicked() {

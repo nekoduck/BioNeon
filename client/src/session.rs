@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::f32::consts::TAU;
+use std::ops::Range;
 use std::sync::Arc;
 
 use bevy::prelude::*;
@@ -258,6 +259,9 @@ pub struct Turnover {
     /// 这一年在星球上从无到有的菌株：第一次落地的，和灭绝后重新投放、又落了地的。
     /// 火箭落地前都不显示。后一种在内核里还是原来那个菌落，不算新菌落，着陆气泡写“复活”。
     pub new_colonies: Vec<String>,
+    /// 这一年结算写进事件账本的那几条（下标范围）。过场里快讯先不播它们；推送、合成这些
+    /// 备战时就记下的同一年事件不在里面，照常播。
+    pub settled_events: Range<usize>,
 }
 
 impl Turnover {
@@ -759,7 +763,9 @@ impl Session {
             .filter(|colony| !colony.alive())
             .map(|colony| colony.id().to_owned())
             .collect();
+        let ledger_before = self.campaign.ledger().len();
         let task = self.campaign.advance_year()?;
+        let settled_events = ledger_before..self.campaign.ledger().len();
         // 结局之后合成结果一律作废（编排器不再落账）：现在就丢掉还在跑的合成，别让右栏
         // 一直挂着“基因合成中”，等线程回来再悄无声息地消失。丢掉 AiJob 只是放开线程，它跑完自己退出。
         if self.campaign.is_over() {
@@ -814,6 +820,7 @@ impl Session {
             duration: (last_impact + 1.6).max(2.4),
             rockets,
             new_colonies,
+            settled_events,
         });
         // 上上一年的气泡过期。
         self.markers.retain(|marker| marker.year + 1 >= year);
