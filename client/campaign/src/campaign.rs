@@ -6,7 +6,7 @@
 //! - **涌现**（[`Phase::AwaitingEvolution`]）：把真实变化量交给 bio_ai 判定突变，
 //!   突变补丁排进队列，下一年结算时生效（[`Campaign::apply_ai_result`]）。
 //!
-//! 编排器保存一份在轨菌株的镜像（[`Colony`]）：仿真引擎只经 trait 访问，看不到它内部的菌株表，
+//! 战役层保存一份在轨菌株的镜像（[`Colony`]）：仿真引擎只经 trait 访问，看不到它内部的菌株表，
 //! 而 bio_ai 判突变需要在轨菌株的当前数值。镜像的补丁规则与 eco_sim 结算补丁时一致，
 //! 菌量每年从 `PlanetDelta::strain_biomass` 读回。
 
@@ -20,7 +20,7 @@ use crate::jobs::{AiResult, AiTask, SynthesisTarget};
 
 /// 设计编号的前缀：S01、S02……
 const DESIGN_PREFIX: &str = "S";
-/// 编排器自己写进账本的事件的记忆权重。
+/// 战役层自己写进账本的事件的记忆权重。
 const ENDING_WEIGHT: f64 = 1.0;
 const MUTATION_WEIGHT: f64 = 0.8;
 const PUSH_WEIGHT: f64 = 0.4;
@@ -172,7 +172,7 @@ pub struct LandingNews {
     pub crashed: u32,
 }
 
-/// 一年结算的全部结果：星球前后、变化量、事件，以及编排器从中整理出的要点。
+/// 一年结算的全部结果：星球前后、变化量、事件，以及战役层从中整理出的要点。
 #[derive(Debug, Clone, PartialEq)]
 pub struct YearReport {
     /// 结算的是第几年。

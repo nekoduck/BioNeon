@@ -14,6 +14,6 @@ workspace = true
 contracts.workspace = true
 eco_sim.workspace = true
 bio_ai.workspace = true
-orchestrator.workspace = true
+campaign.workspace = true
 bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
 bevy_egui = "0.43.1"

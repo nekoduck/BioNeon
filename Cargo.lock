@@ -2055,9 +2055,9 @@ dependencies = [
  "bevy",
  "bevy_egui",
  "bio_ai",
+ "campaign",
  "contracts",
  "eco_sim",
- "orchestrator",
 ]
 
 [[package]]
@@ -2240,6 +2240,13 @@ dependencies = [
  "rustix 1.1.6",
  "wayland-backend",
  "wayland-client",
+]
+
+[[package]]
+name = "campaign"
+version = "0.1.0"
+dependencies = [
+ "contracts",
 ]
 
 [[package]]
@@ -4706,13 +4713,6 @@ checksum = "5df339f526ea9a60e371768d50efc2f2508c7203290731565d1f7a6f71d21747"
 dependencies = [
  "libc",
  "libredox",
-]
-
-[[package]]
-name = "orchestrator"
-version = "0.1.0"
-dependencies = [
- "contracts",
 ]
 
 [[package]]

@@ -14,7 +14,7 @@ use bevy_egui::egui::{
 use contracts::{GeneJevVerdict, StrainCategory, StrainSpec, SynthesisOutcome};
 use eco_sim::ecology::ATP_BUDGET;
 use eco_sim::genes::{self, GeneNode};
-use orchestrator::{DesignOrigin, SynthesisRecord, SynthesisTarget, SynthesisUse};
+use campaign::{DesignOrigin, SynthesisRecord, SynthesisTarget, SynthesisUse};
 
 use super::Frame;
 use crate::session::{Modal, Session, Tone, WorkshopTab};
@@ -1000,7 +1000,7 @@ fn synthesis_form(ui: &mut Ui, frame: &Frame, session: &mut Session) {
         }
     }
     // 兜底，现在走不到：结局之后工坊的入口（底栏按钮、快捷键 G、菌落详情、发射台的空库指路）全都关了。
-    // 万一走到，编排器也不再接合成任务：先把按钮灰掉、写明原因，不让玩家点了才收到报错。
+    // 万一走到，战役层也不再接合成任务：先把按钮灰掉、写明原因，不让玩家点了才收到报错。
     if over {
         ui.label(RichText::new("本局已经结束，不能再提交合成。").color(AMBER));
     }

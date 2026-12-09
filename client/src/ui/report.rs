@@ -8,7 +8,7 @@ use bevy_egui::egui::{
 };
 use contracts::{HABITABILITY_WIN_THRESHOLD, MutationEvent, PlanetSnapshot, StrainPatch};
 use eco_sim::ecology::BIOMASS_CAP;
-use orchestrator::{Ending, PatchSource, Phase, YearReport, shown_habitability};
+use campaign::{Ending, PatchSource, Phase, YearReport, shown_habitability};
 
 use super::Frame;
 use super::hud::habitability_color;

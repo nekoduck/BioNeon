@@ -18,7 +18,7 @@ use eco_sim::engine::SOIL_MAX;
 use eco_sim::planet::{
     O2_BAND_PCT, RADIATION_MAX, SOIL_MIN, TEMP_BAND_C, TOXIN_MAX, habitability_checklist,
 };
-use orchestrator::{Colony, PatchSource, YearReport, shown_habitability};
+use campaign::{Colony, PatchSource, YearReport, shown_habitability};
 
 use super::{Frame, try_advance};
 use crate::session::{Marker, MarkerKind, Modal, RocketFx, Session, Settings, Tone, Turnover};

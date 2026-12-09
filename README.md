@@ -8,7 +8,7 @@ AI 驱动的星球改造策略经营游戏。当前进度：
 | 阶段一 `eco_sim` | 真实实现：纯确定性的物理 / 生态方程（方案规定本模块零 AI 调用），可以人工试玩 Gate 1 |
 | 阶段二 `bio_ai` | 真实实现：两条流水线接通，Jev 端口接 **TypeSafe System-1**、LLM 端口接 **Claude Messages API**；仍保留一份硬编码剧本后端可随时切换。可以人工试玩 Gate 2 |
 | 阶段三 `earth_ai` | 未开始，`IEarthAIEngine` 只在契约里声明 |
-| 阶段四 `orchestrator` + 客户端 `bioneon` | 预览版：原生游戏界面已接通星球侧（eco_sim + bio_ai），可以完整玩一局；地球端等阶段三 |
+| 阶段四 客户端 `bioneon`（含战役层 `campaign`） | 预览版：原生游戏界面已接通星球侧（eco_sim + bio_ai），可以完整玩一局；地球端等阶段三 |
 
 仓库里没有任何测试代码。
 
@@ -323,7 +323,7 @@ Jev 一栏依次是：许愿概率 / 合理性 / ATP 惩罚档 / 基因不稳定
 ## 阶段四（预览）：游戏客户端
 
 `cargo run -p bioneon --release` 打开原生窗口版《创世菌株》：Bevy 渲染 3D 星球，`bevy_egui` 画 HUD 和各个界面。
-客户端只做呈现和操作：一局的状态机在编排器 `orchestrator::Campaign` 里，物理与生态全部由 `eco_sim` 结算，
+客户端只做呈现和操作：一局的状态机在战役层 `campaign::Campaign` 里，物理与生态全部由 `eco_sim` 结算，
 魔改与突变全部由 `bio_ai` 生成，界面上的每个数字、每条提示都来自内核的数值和规则常量。
 
 - 首次编译 Bevy 需要 10~15 分钟。debug 构建也能玩：依赖按 `opt-level = 3` 编译，自己的代码 `opt-level = 1`。
@@ -367,7 +367,7 @@ Jev 一栏依次是：许愿概率 / 合理性 / ATP 惩罚档 / 基因不稳定
 ### 代码结构
 
 ```
-orchestrator/src/
+client/campaign/src/
 ├── campaign.rs   # Campaign：一局的状态机（备战 → 结算 → 等演化判定 → 备战 … → 结局），设计库、在轨菌落、发射、魔改记录、年报、账本
 └── jobs.rs       # AiTask / AiJob：把 bio_ai 的两条流水线打包成可丢到后台线程的任务
 client/src/
@@ -381,7 +381,7 @@ client/src/
 └── ui/           # title（标题 / 开局 / 简报）、hud、workshop、launch、report（年报 / 结局）、archive（档案 / 菌落详情）、menu（暂停 / 设置）
 ```
 
-`orchestrator` 只依赖 `contracts`，通过 `dyn IEcoSimEngine`、`dyn IBioAIEngine` 驱动两个模块；客户端是装配层，额外读取 `eco_sim` 的基因表、规则常量和适应度公式来做预览。
+`campaign` 只依赖 `contracts`，通过 `dyn IEcoSimEngine`、`dyn IBioAIEngine` 驱动两个模块；客户端是装配层，额外读取 `eco_sim` 的基因表、规则常量和适应度公式来做预览。
 
 ### 预览版的限制（需要你定的事）
 
@@ -426,8 +426,8 @@ BioNeon/
 │           ├── trace.rs        # AI 调用记录（请求、回答、耗时），体验台靠它展示原始问答
 │           ├── live/           # 真实 AI：LiveJev（TypeSafe）、LiveLlm（Claude）、LiveDeepSeek（兜底）、FallbackLlm、结构化输出 schema、HTTP 客户端
 │           └── scripted/       # 硬编码剧本：ScriptedJev、ScriptedLlm、脑洞库、突变场景
-├── orchestrator/               # [阶段四] 主循环编排器：一局的状态机，只依赖 contracts，经 dyn 接口驱动各模块
 ├── client/                     # [阶段四] 游戏客户端 bioneon（Bevy + egui），见“阶段四”
+│   ├── campaign/               # 战役层：一局的状态机，只依赖 contracts，经 dyn 接口驱动各模块
 │   └── assets/fonts/           # Noto Sans SC 子集、Chakra Petch（SIL OFL 1.1）
 └── harnesses/
     ├── play_eco_sim/           # [Gate 1 验收台] 终端人工体验台，只经 dyn IEcoSimEngine 的四个方法驱动
@@ -435,7 +435,7 @@ BioNeon/
 ```
 
 阶段三的 `modules/earth_ai` 按同样方式挂进 workspace。
-模块之间不允许互相依赖，只能依赖 `contracts`；编排器同样只依赖 `contracts`，客户端是装配层，负责把具体的模块实现装进编排器。
+模块之间不允许互相依赖，只能依赖 `contracts`；战役层同样只依赖 `contracts`，客户端是装配层，负责把具体的模块实现装进战役层。
 
 ## 技术选型（Rust，按“能上 Steam 卖”的口径）
 

@@ -1,6 +1,6 @@
-//! 游戏状态：一局战役（编排器）+ AI 后台任务 + 界面需要的过场、标记、提示。
+//! 游戏状态：一局战役（`campaign::Campaign`）+ AI 后台任务 + 界面需要的过场、标记、提示。
 //!
-//! 规则全在内核里：这里只调用 `orchestrator::Campaign` 的公开方法，
+//! 规则全在内核里：这里只调用 `campaign::Campaign` 的公开方法，
 //! 额外保存的只有表现层的东西（菌落在星球上的位置、过场时间轴、气泡、通知）。
 
 use std::collections::HashMap;
@@ -20,7 +20,7 @@ use eco_sim::ecology::{self, ATP_BUDGET, Fitness, TEMP_TOLERANCE_SPAN_C};
 use eco_sim::genes;
 use eco_sim::launch::{ARK_BIOMASS, PROBE_BIOMASS, PROBE_CRASH_CHANCE};
 use eco_sim::planet::habitability_checklist;
-use orchestrator::{
+use campaign::{
     AiJob, AiResult, AiTask, Campaign, DesignOrigin, LandingOutcome, Phase, SynthesisTarget,
     shown_habitability,
 };
@@ -754,7 +754,7 @@ impl Session {
         if let Err(reason) = self.can_advance() {
             return Err(reason.to_owned());
         }
-        // 灭绝的菌落留在表里，重新投放后编排器照老菌落结算，不记进 new_colonies；
+        // 灭绝的菌落留在表里，重新投放后战役层照老菌落结算，不记进 new_colonies；
         // 可它在星球上同样是从无到有，要等火箭落地才出现。先记下结算前已经灭绝的。
         let extinct: Vec<String> = self
             .campaign
@@ -766,7 +766,7 @@ impl Session {
         let ledger_before = self.campaign.ledger().len();
         let task = self.campaign.advance_year()?;
         let settled_events = ledger_before..self.campaign.ledger().len();
-        // 结局之后合成结果一律作废（编排器不再落账）：现在就丢掉还在跑的合成，别让右栏
+        // 结局之后合成结果一律作废（战役层不再落账）：现在就丢掉还在跑的合成，别让右栏
         // 一直挂着“基因合成中”，等线程回来再悄无声息地消失。丢掉 AiJob 只是放开线程，它跑完自己退出。
         if self.campaign.is_over() {
             self.synthesis = None;
@@ -1014,7 +1014,7 @@ impl Session {
                 // 灭绝后重新投放的也在 turnover.new_colonies 里（落地前不显示），可它不是新菌落：
                 // eco_sim 把这批菌加回原来那株、事件记作补给，性状和补丁照旧，年报也不把它算作新菌落。
                 // 所以只有年报里的新菌落写“建立了新菌落”，重新投放的写“复活”。
-                // 送到了、年末却死光的不写这些：刚送到的载荷也算结算前的菌量，编排器照样记作灭绝，
+                // 送到了、年末却死光的不写这些：刚送到的载荷也算结算前的菌量，战役层照样记作灭绝，
                 // 同一处还有一个灭绝气泡讲死因，这里只说送到了、没撑过这一年。
                 let (title, body) = if report.extinctions.contains(&news.design_id) {
                     (

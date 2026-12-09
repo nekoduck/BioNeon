@@ -11,7 +11,7 @@ use contracts::{PayloadTier, StrainCategory, StrainSpec};
 use eco_sim::ecology::{ATP_BUDGET, BIOMASS_CAP, Fitness, VIRUS_HOST_YIELD, starvation_survival};
 use eco_sim::genes;
 use eco_sim::launch::{ARK_BIOMASS, PROBE_BIOMASS, PROBE_CRASH_CHANCE};
-use orchestrator::{Campaign, Design, apply_modifiers};
+use campaign::{Campaign, Design, apply_modifiers};
 
 use super::Frame;
 use crate::session::{Modal, Session, WorkshopTab};
