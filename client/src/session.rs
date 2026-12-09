@@ -19,7 +19,7 @@ use contracts::{
     StrainCategory, SynthesisOutcome,
 };
 use eco_sim::EcoSimEngine;
-use eco_sim::atmosphere::ICEBALL_TEMP_C;
+use eco_sim::atmosphere::{ICEBALL_TEMP_C, O2_BACKGROUND_PCT};
 use eco_sim::ecology::{self, ATP_BUDGET, Fitness, TEMP_TOLERANCE_SPAN_C};
 use eco_sim::genes;
 use eco_sim::launch::{ARK_BIOMASS, PROBE_BIOMASS, PROBE_CRASH_CHANCE};
@@ -1191,11 +1191,15 @@ impl Session {
                     ),
                 ));
             } else {
+                let remedy = match genes::gene_by_id("bac_methanogenesis") {
+                    Some(gene) if oxygen_blocks(planet, &[gene.id]) => oxygen_verdict(planet),
+                    _ => "产甲烷的细菌能把暖气补回来；它们是严格厌氧菌，氧气越多越难活，要趁早。"
+                        .to_owned(),
+                };
                 advice.push(tip(
                     Tone::Warn,
                     format!(
-                        "氧气正在烧掉甲烷（去年 {burn}%），温室效应在减弱。均温跌到 {ICEBALL_TEMP_C:.0}°C 星球就会冻成冰球；\
-                         产甲烷的细菌能把暖气补回来。"
+                        "氧气正在烧掉甲烷（去年 {burn}%），温室效应在减弱。均温跌到 {ICEBALL_TEMP_C:.0}°C 星球就会冻成冰球；{remedy}"
                     ),
                 ));
             }
@@ -1253,6 +1257,15 @@ fn iceball_remedy(planet: &PlanetSnapshot) -> String {
     let frozen = hardy - TEMP_TOLERANCE_SPAN_C;
     let recipe = [methanogen.id, antifreeze.id];
     let temp_c = planet.temp_c;
+    // 氧气先于温度：氧气拦住了，配方再耐寒也没用，下面按温度给的建议就都是送死。
+    let warm_enough = if temp_c >= plain {
+        &recipe[..1]
+    } else {
+        &recipe[..]
+    };
+    if oxygen_blocks(planet, warm_enough) {
+        return oxygen_verdict(planet);
+    }
     let (methanogen, antifreeze) = (methanogen.name_zh, antifreeze.name_zh);
     if temp_c >= plain {
         format!("派带【{methanogen}】的细菌把暖气补回来。")
@@ -1276,6 +1289,29 @@ fn iceball_remedy(planet: &PlanetSnapshot) -> String {
             -bio_ai::policy::SYNTHESIS_LIMITS.temp_min.0
         )
     }
+}
+
+/// 派产甲烷菌补暖气，是不是被氧气拦住了。产甲烷的菌是严格厌氧菌（内核的氧气适应度）：氧气高到适应度
+/// 归零，或者照内核结算方舟落地那一年现在长不起来、只把氧气换回本底就长得起来，都算。
+fn oxygen_blocks(planet: &PlanetSnapshot, recipe: &[&str]) -> bool {
+    let anoxic = PlanetSnapshot {
+        o2_pct: O2_BACKGROUND_PCT,
+        ..planet.clone()
+    };
+    ecology::anaerobe_o2_stress(planet.o2_pct, ecology::METHANOGEN_O2_TOLERANCE_PCT) >= 1.0
+        || (!ark_takes_hold(planet, recipe) && ark_takes_hold(&anoxic, recipe))
+}
+
+/// 氧气拦住产甲烷菌时照实说。内核按“产不产甲烷”认严格厌氧菌，耐受线是固定的，
+/// 所以预设基因和魔改都造不出耐氧的产甲烷菌。
+fn oxygen_verdict(planet: &PlanetSnapshot) -> String {
+    format!(
+        "产甲烷的细菌本来能把暖气补回来，可它们是严格厌氧菌，氧气比本底 {O2_BACKGROUND_PCT}% 高出 \
+         {:.0}% 就活不下去；现在氧气 {:.1}%，用方舟投下去当年也长不起来。\
+         预设基因和基因魔改都造不出耐氧的产甲烷菌。",
+        ecology::METHANOGEN_O2_TOLERANCE_PCT,
+        planet.o2_pct
+    )
 }
 
 /// 这套细菌配方现在用一艘方舟投下去，落地那年菌量涨不涨。直接套内核结算那一年的式子：适应度按
