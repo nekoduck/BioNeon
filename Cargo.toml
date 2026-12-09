@@ -11,6 +11,8 @@ members = [
     "harnesses/play_earth_ai", # [Gate 3 验收台] 硅谷画饼与危机公关文字模拟器
     "orchestrator",           # [阶段四] 主循环编排器：五步时序总装三个引擎
     "harnesses/play_mvp",     # [Gate 4 验收台] 终端双屏：外星观测站 + 地球指挥部
+    "client/campaign",        # [阶段四 · 游戏客户端] 战役层：客户端的一局状态机（星球侧 eco_sim / bio_ai）
+    "client",                 # [阶段四] 游戏客户端：原生游戏界面
 ]
 
 [workspace.package]
@@ -26,6 +28,7 @@ eco_sim = { path = "modules/eco_sim" }
 bio_ai = { path = "modules/bio_ai" }
 earth_ai = { path = "modules/earth_ai" }
 orchestrator = { path = "orchestrator" }
+campaign = { path = "client/campaign" }
 serde = { version = "1", features = ["derive"] }
 # float_roundtrip：存档里的浮点数读回来要逐位还原。默认的快速解析偶尔差最后一位，
 # 读档后的星球就和存档前的不是同一颗了。
@@ -34,6 +37,13 @@ libm = "0.2"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+
+# Bevy 在 debug 下极慢：依赖一律按 opt-level 3 编译，自己的代码 opt-level 1（编译仍快）。
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
 
 [profile.release]
 lto = "thin"

@@ -1,0 +1,19 @@
+[package]
+name = "bioneon"
+description = "[阶段四 · 游戏客户端] 《创世菌株》原生游戏界面（Bevy + egui）"
+version.workspace = true
+edition.workspace = true
+# Bevy 0.20 要求的最低 Rust 版本高于工作区的 1.85。
+rust-version = "1.97.1"
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+contracts.workspace = true
+eco_sim.workspace = true
+bio_ai.workspace = true
+campaign.workspace = true
+bevy = { version = "0.20.1", default-features = false, features = ["3d", "ui"] }
+bevy_egui = "0.43.1"
